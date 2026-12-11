@@ -50,6 +50,10 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(score_case(case, {"text": "苹果7颗、桃子6颗……\n**最终答案：29**"})["status"], "failed")
         self.assertEqual(score_case(case, {"text": "最少要摸出 **21 颗**。取 **9 颗圆形糖**和 **12 颗五角星形糖**，就能保证配成一对。\n\n圆形西瓜味糖只有 8 颗，所以 9 颗圆形糖里至少有一颗苹果味或桃子味。\n\n- 配成「圆形苹果味＋五角星形桃子味」，至少要取 9 颗圆形糖和 12 颗五角星形糖，共 21 颗。\n- 配成「圆形桃子味＋五角星形苹果味」，至少要取 16 颗圆形糖和 5 颗五角星形糖，也共 21 颗。\n\n因此，即使可以边摸边决定下一颗取什么形状，20 颗也无法保证配对。"})["status"], "passed")  # 真实回答：结论在开头，推导里有 9、12、16
         self.assertEqual(score_case(case, {"text": "先分析：圆形至少取 9 颗，五角星至少取 12 颗。\n\n合计 9+12=21。\n\n所以最少要取 21 个。"})["status"], "passed")
+        latex = ("**最少取出 \\(21\\) 颗**，这里利用了可以凭手感区分形状的条件。\n\n"
+                 "| 圆形桃子味 | \\(8+7+1=16\\) |\n\n所以，20颗无法保证成功，答案为 \\(\\boxed{21\\text{颗}}\\)。\n\n"
+                 "如果规定不能按手感选择形状、只能直接随机取糖，那么答案会是28颗。")
+        self.assertEqual(score_case(case, {"text": latex})["status"], "passed")  # LaTeX 包装 + 结尾假设段
         for cid in ("svg.pelican", "svg.qinshihuang"):
             self.assertGreaterEqual(get_case(cid)["min_output_tokens"], 8192)
         self.assertNotEqual(case["license"], "CC0-1.0")

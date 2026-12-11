@@ -298,22 +298,27 @@ def score_html_anim(text: str) -> dict:
 def final_number(text: str):
     """从带推导过程的回答里取最终答案数字。
 
-    依次尝试：明确的「答案/最终答案」→ \\boxed{} → 「最少/至少…N 个/颗」形式的结论句
-    （跳过「至少取 9 颗圆形糖」这类中间量）→ 结尾一行的最后一个数字。
-    结论句若出现在第一段（先给结论再推导），取第一段的；否则取最后一个。
+    先去掉 LaTeX 包装（行内/行间公式符号、$、text{}）和 Markdown 加粗，并忽略「如果/假设……」开头的假设段落；
+    然后依次尝试：boxed{} → 「答案是/为 N」→ 「最少/至少…N 个/颗」总数结论（跳过带形状口味的中间量）
+    → 结尾一行的最后一个数字。结论句出现在第一段（先给结论再推导）时以第一段为准。
     """
     text = unicodedata.normalize("NFKC", text).replace(",", "")
-    plain = text.replace("*", "").replace("`", "")
+    plain = re.sub(r"\\text\{([^{}]*)\}", r"\1", text)
+    plain = re.sub(r"\\[()\[\]]|\$", " ", plain)
+    plain = plain.replace("*", "").replace("`", "")
     whole = plain.strip()
     if _NUM_RE.fullmatch(whole):
         return Decimal(whole)
-    for pattern in (r"(?:最终答案|答案)\s*(?:是|为|应为|:|：)\s*(" + NUMBER + ")", r"答\s*[:：]\s*(" + NUMBER + ")"):
-        found = re.findall(pattern, plain)
-        if found:
-            return Decimal(found[-1])
-    found = re.findall(r"\\boxed\{(" + NUMBER + r")\}", text)
+    found = re.findall(r"\\boxed\{\s*(" + NUMBER + ")", plain)
     if found:
         return Decimal(found[-1])
+    paragraphs = [p for p in re.split(r"\n\s*\n", plain)
+                  if p.strip() and not re.match(r"\s*(?:如果|若|假如|假设|倘若)", p)]
+    body = "\n\n".join(paragraphs)
+    for pattern in (r"(?:最终答案|答案)\s*(?:是|为|应为|:|：)\s*(" + NUMBER + ")", r"答\s*[:：]\s*(" + NUMBER + ")"):
+        found = re.findall(pattern, body)
+        if found:
+            return Decimal(found[-1])
     conclusion = re.compile(r"(?:最少|至少|最小)[^0-9\n。；;]{0,16}?(" + NUMBER + r")\s*(?:个|颗|粒)(?!\s*(?:圆|五角|星|苹果|桃|西瓜))")
     part_words = re.compile(r"圆|五角|星形|苹果|桃|西瓜")
 
@@ -326,15 +331,14 @@ def final_number(text: str):
                 values.append(m.group(1))
         return values
 
-    paragraphs = [p for p in re.split(r"\n\s*\n", plain) if p.strip()]
     if paragraphs:
         first = totals(paragraphs[0])
         if first:
             return Decimal(first[0])
-    found = totals(plain)
+    found = totals(body)
     if found:
         return Decimal(found[-1])
-    for line in reversed([l for l in plain.splitlines() if l.strip()]):
+    for line in reversed([l for l in body.splitlines() if l.strip()]):
         found = re.findall(NUMBER, line)
         if found:
             return Decimal(found[-1])
