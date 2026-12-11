@@ -1,0 +1,16 @@
+.venv
+.tmp
+pip-*
+.data*
+.git
+**/__pycache__
+**/.pytest_cache
+**/*.egg-info
+**/node_modules
+frontend/dist
+.env
+artifacts
+release
+*.zip
+*.tar.gz
+backups

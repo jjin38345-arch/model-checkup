@@ -1,0 +1,78 @@
+import type { AppPreferences, AppStatus, Catalog, FingerprintStatus, Model, Preview, Profile, QuestionPack, RunConfig, RunDetail, RunSummary, RuntimeInfo, UpdateCheck } from './types'
+
+let csrf = ''
+export function clearSession() { csrf = '' }
+export class ApiError extends Error {
+  constructor(message: string, public status: number) { super(message); this.name = 'ApiError' }
+}
+async function request<T>(path: string, method = 'GET', body?: unknown, allowEmpty = false, timeout = 60000): Promise<T> {
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (method !== 'GET') {
+    headers['Content-Type'] = 'application/json'
+    headers['X-CSRF-Token'] = csrf
+  }
+  let response: Response
+  try {
+    response = await fetch(`/api${path}`, {
+      method, headers, credentials: 'same-origin', cache: 'no-store',
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(timeout),
+    })
+  } catch (error) {
+    if (error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+      throw new Error('请求超时。操作可能已在服务端完成，请刷新记录确认后再重试。')
+    }
+    throw new Error('无法连接本地服务，请确认程序正在运行并访问当前端口。')
+  }
+  const data = response.status === 204 ? null : await response.json().catch(() => null)
+  if (!response.ok) {
+    if (response.status === 401 && !['/vault/setup', '/vault/unlock', '/session'].includes(path)) {
+      clearSession()
+      window.dispatchEvent(new Event('vault-session-expired'))
+    }
+    throw new ApiError(typeof data?.detail === 'string' ? data.detail : `请求未完成（HTTP ${response.status}）`, response.status)
+  }
+  if (data === null && !allowEmpty) throw new Error('本地服务返回了无效响应，请检查服务状态。')
+  return data as T
+}
+const segment = encodeURIComponent
+export const api = {
+  status: () => request<AppStatus>('/status'),
+  session: async () => { const value = await request<{ csrf: string }>('/session'); csrf = value.csrf },
+  authenticate: async (password: string, setup: boolean) => {
+    const value = await request<{ csrf: string }>(`/vault/${setup ? 'setup' : 'unlock'}`, 'POST', { password })
+    csrf = value.csrf
+  },
+  lock: () => request<void>('/vault/lock', 'POST', {}, true),
+  changePassword: (body: { old_password: string; new_password: string }) => request<{ locked: true }>('/vault/change-password', 'POST', body),
+  settings: () => request<AppPreferences>('/settings'),
+  saveSettings: (body: Partial<AppPreferences>) => request<AppPreferences>('/settings', 'PATCH', body),
+  runtime: () => request<RuntimeInfo>('/settings/runtime'),
+  changePort: (body: { port: number }) => request<{ new_url: string; restarting: boolean }>('/settings/port', 'POST', body),
+  quit: () => request<{ quitting: boolean }>('/app/quit', 'POST', {}),
+  profiles: () => request<Profile[]>('/profiles'),
+  addProfile: (body: { name: string; key: string; protocol: string; base_url: string }) => request<Profile>('/profiles', 'POST', body),
+  updateProfile: (id: string, body: { name: string; key?: string; protocol: string; base_url: string }) => request<Profile>(`/profiles/${segment(id)}`, 'PUT', body),
+  deleteProfile: (id: string) => request<void>(`/profiles/${segment(id)}`, 'DELETE', undefined, true),
+  models: (id: string) => request<{ models: Model[] }>(`/profiles/${segment(id)}/models`),
+  catalog: () => request<Catalog>('/catalog'),
+  packs: () => request<QuestionPack[]>('/packs'),
+  deletePack: (hash: string) => request<void>(`/packs/${segment(hash)}`, 'DELETE', undefined, true),
+  importPack: (body: unknown) => request<QuestionPack>('/packs/import', 'POST', body),
+  preview: (body: RunConfig) => request<Preview>('/runs/preview', 'POST', body),
+  createRun: (body: RunConfig) => request<{ id: string }>('/runs', 'POST', body),
+  runs: () => request<RunSummary[]>('/runs'),
+  run: (id: string) => request<RunDetail>(`/runs/${segment(id)}`),
+  deleteRun: (id: string) => request<void>(`/runs/${segment(id)}`, 'DELETE', undefined, true),
+  cancel: (id: string) => request<void>(`/runs/${segment(id)}/cancel`, 'POST', {}, true),
+  retry: (id: string) => request<{ id: string; retrying: number }>(`/runs/${segment(id)}/retry`, 'POST', {}),
+  review: (id: string, result: string, body: { score: number; note: string }) => request<void>(`/runs/${segment(id)}/results/${segment(result)}/review`, 'POST', body, true),
+  events: (id: string) => new EventSource(`/api/runs/${segment(id)}/events`, { withCredentials: true }),
+  exportUrl: (id: string, format: 'json' | 'csv') => `/api/runs/${segment(id)}/export/${format}`,
+  fingerprints: () => request<FingerprintStatus>('/fingerprints'),
+  checkFingerprints: () => request<UpdateCheck>('/fingerprints/check', 'POST', {}, false, 100000),
+  updateFingerprints: (commit: string) => request<FingerprintStatus>('/fingerprints/update', 'POST', { commit }),
+  activateFingerprint: (version: string) => request<FingerprintStatus>('/fingerprints/activate', 'POST', { version }),
+  deleteFingerprint: (version: string) => request<FingerprintStatus>(`/fingerprints/${segment(version)}`, 'DELETE'),
+  importFingerprints: (body: Record<string, unknown>) => request<FingerprintStatus>('/fingerprints/import', 'POST', body),
+}

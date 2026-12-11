@@ -1,0 +1,532 @@
+import asyncio
+import csv
+import io
+import json
+import re
+import sqlite3
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Literal
+
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel, Field, ValidationError, field_validator
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from .question_packs import EXAMPLE, QuestionPacks
+from .config import Settings
+from .endpoints import normalize_base_url
+from .fingerprint import FingerprintEngine
+from .fingerprint_updates import FingerprintStore, FingerprintUpdateError
+from .preferences import Preferences, PreferencesPatch
+from .runner import RunConfig, Runner
+from .storage import Storage, utcnow
+from .gateway import Gateway, GatewayError
+from .vault import Vault
+
+COOKIE = "modelbench_session"
+
+
+class PasswordBody(BaseModel):
+    password: str = Field(min_length=10, max_length=128)
+
+
+class PasswordChangeBody(BaseModel):
+    old_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
+
+class PortBody(BaseModel):
+    port: int = Field(strict=True, ge=1024, le=65535)
+
+
+class ProfileBody(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    key: str = Field(min_length=8, max_length=4096)
+    protocol: Literal["chat", "responses", "messages"] = "chat"
+    base_url: str = Field(min_length=8, max_length=512)
+
+    @field_validator("base_url")
+    @classmethod
+    def endpoint(cls, value):
+        return normalize_base_url(value)
+
+    @field_validator("name", "key")
+    @classmethod
+    def trim(cls, value):
+        value = value.strip()
+        if not value or "\r" in value or "\n" in value or any(ord(c) < 32 for c in value):
+            raise ValueError("内容为空或包含非法控制字符")
+        return value
+
+
+class ProfileUpdateBody(ProfileBody):
+    key: str | None = Field(default=None, max_length=4096)
+
+    @field_validator("name", "key")
+    @classmethod
+    def trim(cls, value, info):
+        if info.field_name == "key" and (value is None or not value.strip()):
+            return None
+        value = super().trim(value)
+        if info.field_name == "key" and len(value) < 8:
+            raise ValueError("新密钥至少需要 8 个字符，留空则保留原密钥")
+        return value
+
+
+class ReviewBody(BaseModel):
+    score: float = Field(ge=0, le=100, allow_inf_nan=False)
+    note: str = Field(default="", max_length=2000)
+
+
+class UpdateBody(BaseModel):
+    commit: str = Field(pattern=r"^[0-9a-f]{40}$")
+
+
+class RollbackBody(BaseModel):
+    version: str = Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9._-]+$")
+
+
+def create_app(settings: Settings | None = None, gateway=None):
+    settings = settings or Settings()
+    storage = Storage(settings.data_dir / "bench.sqlite3")
+    vault = Vault(storage, settings.session_seconds)
+    preferences = Preferences(storage)
+    store = FingerprintStore(settings.data_dir, network_provider=preferences.network)
+    engine = FingerprintEngine(settings.data_dir)
+    packs = QuestionPacks(storage)
+    runner = Runner(storage, vault, gateway, engine, packs)
+    storage.interrupt_runs()
+    maintenance = asyncio.Lock()
+    restarting = False
+    cookie_name = f"{COOKIE}_native_{settings.listen_port}" if settings.runtime_mode == "native" else COOKIE
+
+    @asynccontextmanager
+    async def lifespan(app):
+        yield
+        await runner.shutdown()
+        vault.sessions.clear()
+        storage.close()
+
+    app = FastAPI(title="本地模型体检台", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app.state.storage, app.state.vault, app.state.runner = storage, vault, runner
+    app.state.fingerprint_store = store
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, error):
+        fields = "; ".join(".".join(str(p) for p in e["loc"]) + ": " + e["msg"] for e in error.errors())
+        return JSONResponse({"detail": f"输入格式不正确，请检查：{fields}"}, status_code=422)
+
+    @app.exception_handler(ValueError)
+    async def value_error(request, error):
+        return JSONResponse({"detail": str(error)[:500]}, status_code=400)
+
+    @app.exception_handler(FingerprintUpdateError)
+    async def fingerprint_error(request, error):
+        status = 404 if error.code == "version_not_found" else 409 if error.code in {"active_version", "protected_version"} else 400
+        return JSONResponse({"detail": str(error), "error_code": error.code}, status_code=status)
+
+    @app.exception_handler(GatewayError)
+    async def gateway_error(request, error):
+        return JSONResponse({"detail": str(error), "kind": error.kind}, status_code=502)
+
+    @app.middleware("http")
+    async def protect(request: Request, call_next):
+        if request.url.path.startswith("/api/"):
+            origin = request.headers.get("origin")
+            if origin and origin not in settings.allowed_origins:
+                return JSONResponse({"detail": "不允许的请求来源"}, status_code=403)
+            if request.headers.get("sec-fetch-site") == "cross-site":
+                return JSONResponse({"detail": "不允许跨站访问本地测试台"}, status_code=403)
+            if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+                chunks, size = [], 0
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > settings.max_body_bytes:
+                        return JSONResponse({"detail": "请求超过允许的大小"}, status_code=413)
+                    chunks.append(chunk)
+                request._body = b"".join(chunks)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cache-Control"] = "no-store"
+        response.headers.setdefault("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+        return response
+
+    async def session(request: Request):
+        current = vault.get_session(request.cookies.get(cookie_name))
+        if not current:
+            raise HTTPException(401, "请先解锁本地密钥库")
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            if not vault.check_csrf(current, request.headers.get("x-csrf-token")):
+                raise HTTPException(403, "安全校验失败，请刷新页面重试")
+            if restarting:
+                raise HTTPException(409, "应用正在切换到新端口")
+        return current
+
+    def require_idle():
+        if runner.tasks:
+            raise HTTPException(409, "请先完成或取消正在排队、运行的测试")
+
+    def check_session(current):
+        if not current.key:
+            raise HTTPException(401, "会话已失效，请重新解锁")
+        if restarting:
+            raise HTTPException(409, "应用正在切换到新端口")
+
+    def fingerprint_status(data):
+        report_counts = storage.fingerprint_references()
+        live_versions = {run.get("fingerprint_version") for rid in runner.tasks if (run := storage.run(rid))}
+        for version in data["versions"]:
+            version["in_use"] = version["id"] in live_versions
+            version["can_delete"] = version["id"] != data["active"] and not runner.tasks
+            version["report_count"] = report_counts.get(version["id"], 0)
+        return data
+
+    def get_run(run_id):
+        run = storage.run(run_id)
+        if not run:
+            raise HTTPException(404, "测试记录不存在")
+        return run
+
+    def present_run(run):
+        document = dict(run)
+        document["results"] = []
+        for item in run["results"]:
+            result = {k: v for k, v in item.items() if k not in {"artifact_svg", "artifact_html"}}
+            if item.get("artifact_svg"):
+                result["artifact_url"] = f"/api/runs/{run['id']}/results/{item['id']}/artifact.svg"
+            elif item.get("artifact_html"):
+                result["artifact_url"] = f"/api/runs/{run['id']}/results/{item['id']}/artifact.html"
+            document["results"].append(result)
+        return document
+
+    def login_response(token, current):
+        response = JSONResponse({"csrf": current.csrf})
+        response.set_cookie(cookie_name, token, httponly=True, samesite="strict", path="/api", max_age=settings.session_seconds)
+        return response
+
+    @app.get("/api/status")
+    async def status(request: Request):
+        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.2.6"}
+
+    @app.post("/api/vault/setup")
+    async def setup(body: PasswordBody):
+        return login_response(*vault.setup(body.password))
+
+    @app.post("/api/vault/unlock")
+    async def unlock(body: PasswordBody):
+        return login_response(*vault.unlock(body.password))
+
+    @app.get("/api/session")
+    async def get_session(current=Depends(session)):
+        return {"csrf": current.csrf}
+
+    @app.post("/api/vault/lock")
+    async def lock(current=Depends(session)):
+        await runner.cancel_owner(current.token_hash)
+        vault.lock(current)
+        response = JSONResponse({"locked": True})
+        response.delete_cookie(cookie_name, path="/api")
+        return response
+
+    @app.post("/api/vault/change-password")
+    async def change_password(body: PasswordChangeBody, current=Depends(session)):
+        async with maintenance:
+            check_session(current)
+            require_idle()
+            try:
+                vault.change_password(current, body.old_password, body.new_password)
+            except sqlite3.Error:
+                raise HTTPException(500, "无法写入密钥库，口令和原有密钥均未修改") from None
+        response = JSONResponse({"locked": True})
+        response.delete_cookie(cookie_name, path="/api")
+        return response
+
+    @app.get("/api/settings")
+    async def get_preferences(current=Depends(session)):
+        return preferences.get()
+
+    @app.patch("/api/settings")
+    async def save_preferences(body: PreferencesPatch, current=Depends(session)):
+        try:
+            return preferences.save(body.model_dump(exclude_none=True))
+        except ValidationError as error:
+            message = error.errors(include_input=False, include_context=False, include_url=False)[0]["msg"]
+            raise HTTPException(422, message.removeprefix("Value error, ")) from None
+
+    @app.get("/api/settings/runtime")
+    async def runtime(request: Request, current=Depends(session)):
+        mode = settings.runtime_mode
+        help_text = {
+            "native": "修改后将重启本机服务并打开新地址，需重新解锁。",
+            "docker": "在 Compose 目录修改 .env 的 BENCH_PORT（如 BENCH_PORT=8790），确认端口未占用后运行 docker compose up -d。容器内部仍用 8789，命名卷不变。",
+            "server": "启动服务时修改 --port，并把 BENCH_ORIGINS 更新为新地址，再重启。",
+        }
+        return {"mode": mode, "port": settings.public_port or request.url.port, "can_change_port": mode == "native" and settings.native_control is not None, "can_quit": mode == "native" and settings.native_control is not None, "port_help": help_text.get(mode, help_text["server"]), "data_dir": str(settings.data_dir)}
+
+    @app.post("/api/settings/port", status_code=202)
+    async def change_port(body: PortBody, background: BackgroundTasks, current=Depends(session)):
+        nonlocal restarting
+        async with maintenance:
+            check_session(current)
+            control = settings.native_control
+            if settings.runtime_mode != "native" or control is None:
+                raise HTTPException(409, "当前运行方式需通过启动配置修改端口")
+            require_idle()
+            new_url = control.prepare_port_change(body.port)
+            restarting = True
+            background.add_task(control.restart)
+            response = JSONResponse({"new_url": new_url, "restarting": True}, status_code=202)
+            response.delete_cookie(cookie_name, path="/api")
+            return response
+
+    @app.post("/api/app/quit", status_code=202)
+    async def quit_app(background: BackgroundTasks, current=Depends(session)):
+        nonlocal restarting
+        async with maintenance:
+            check_session(current)
+            control = settings.native_control
+            if settings.runtime_mode != "native" or control is None:
+                raise HTTPException(409, "只有 Windows 免安装版可以从网页退出")
+            require_idle()
+            restarting = True
+            background.add_task(control.close)
+            response = JSONResponse({"quitting": True}, status_code=202)
+            response.delete_cookie(cookie_name, path="/api")
+            return response
+
+    @app.get("/api/profiles")
+    async def profiles(current=Depends(session)):
+        return storage.profiles()
+
+    @app.post("/api/profiles")
+    async def add_profile(body: ProfileBody, current=Depends(session)):
+        if len(storage.profiles()) >= 100:
+            raise HTTPException(400, "最多保存 100 个密钥配置")
+        return vault.encrypt_profile(current, body.name, body.key, body.protocol, body.base_url)
+
+    @app.put("/api/profiles/{profile_id}")
+    async def update_profile(profile_id: str, body: ProfileUpdateBody, current=Depends(session)):
+        if not storage.profile(profile_id):
+            raise HTTPException(404, "密钥配置不存在")
+        if any(storage.run(rid)["config"].get("profile_id") == profile_id or (storage.run(rid)["config"].get("judge") or {}).get("profile_id") == profile_id for rid in runner.tasks):
+            raise HTTPException(409, "请先完成或取消使用此密钥的测试，再进行编辑")
+        return vault.update_profile(current, profile_id, body.name, body.key, body.protocol, body.base_url)
+
+    @app.delete("/api/profiles/{profile_id}")
+    async def remove_profile(profile_id: str, current=Depends(session)):
+        if not storage.profile(profile_id):
+            raise HTTPException(404, "密钥配置不存在")
+        if any(storage.run(rid)["config"].get("profile_id") == profile_id or (storage.run(rid)["config"].get("judge") or {}).get("profile_id") == profile_id for rid in runner.tasks):
+            raise HTTPException(409, "请先完成或取消使用此密钥的测试")
+        storage.delete_profile(profile_id)
+        return {"deleted": True}
+
+    @app.get("/api/profiles/{profile_id}/models")
+    async def models(profile_id: str, current=Depends(session)):
+        key = vault.decrypt_profile(current, profile_id)
+        gateway = runner.gateway or Gateway(storage.profile(profile_id)["base_url"])
+        return {"models": await gateway.models(key)}
+
+    @app.get("/api/catalog")
+    async def catalog(current=Depends(session)):
+        return packs.public()
+
+    @app.get("/api/packs")
+    async def list_packs(current=Depends(session)):
+        return packs.summaries()
+
+    @app.delete("/api/packs/{digest}", status_code=204)
+    async def delete_pack(digest: str, current=Depends(session)):
+        require_idle()
+        packs.delete(digest)
+        return Response(status_code=204)
+
+    @app.get("/api/packs/example")
+    async def example_pack(current=Depends(session)):
+        return Response(json.dumps(EXAMPLE, ensure_ascii=False, indent=2), media_type="application/json", headers={"Content-Disposition": 'attachment; filename="example-pack.json"'})
+
+    @app.post("/api/packs/import")
+    async def import_pack(body: dict, current=Depends(session)):
+        return packs.import_pack(body)
+
+    @app.post("/api/runs/preview")
+    async def preview(body: RunConfig, current=Depends(session)):
+        return runner.preview(body)
+
+    @app.post("/api/runs")
+    async def start_run(body: RunConfig, current=Depends(session)):
+        async with maintenance:
+            check_session(current)
+            return {"id": runner.create(body, current)}
+
+    @app.get("/api/runs")
+    async def list_runs(current=Depends(session)):
+        return [{k: run[k] for k in ("id", "status", "created_at", "models", "total", "completed")} for run in storage.runs()]
+
+    @app.get("/api/runs/{run_id}")
+    async def run_detail(run_id: str, current=Depends(session)):
+        return present_run(get_run(run_id))
+
+    @app.delete("/api/runs/{run_id}", status_code=204)
+    async def delete_run(run_id: str, current=Depends(session)):
+        async with maintenance:
+            check_session(current)
+            run = get_run(run_id)
+            if run_id in runner.tasks or run["status"] in {"queued", "running"}:
+                raise HTTPException(409, "请先完成或取消该测试，再删除记录")
+            storage.delete_run(run_id)
+        return Response(status_code=204)
+
+    @app.post("/api/runs/{run_id}/retry", status_code=202)
+    async def retry_run(run_id: str, current=Depends(session)):
+        async with maintenance:
+            check_session(current)
+            get_run(run_id)
+            return runner.retry(run_id, current)
+
+    @app.post("/api/runs/{run_id}/cancel")
+    async def cancel(run_id: str, current=Depends(session)):
+        get_run(run_id)
+        return present_run(await runner.cancel(run_id))
+
+    @app.get("/api/runs/{run_id}/events")
+    async def events(run_id: str, request: Request, current=Depends(session)):
+        get_run(run_id)
+
+        async def generate():
+            revision = -1
+            while not await request.is_disconnected():
+                if vault.get_session(request.cookies.get(cookie_name)) is None:
+                    yield 'data: {"type":"done"}\n\n'
+                    return
+                latest = storage.revision(run_id)
+                if not latest:
+                    yield 'data: {"type":"done"}\n\n'
+                    return
+                if latest != revision:
+                    revision = latest
+                    finished = get_run(run_id)["status"] not in {"running", "queued"}
+                    data = {"type": "done" if finished else "update"}
+                    yield f"id: {revision}\ndata: {json.dumps(data)}\n\n"
+                    if finished:
+                        return
+                await asyncio.sleep(0.5)
+        return StreamingResponse(generate(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})
+
+    @app.post("/api/runs/{run_id}/results/{result_id}/review")
+    async def review(run_id: str, result_id: str, body: ReviewBody, current=Depends(session)):
+        run = get_run(run_id)
+        result = next((r for r in run["results"] if r["id"] == result_id), None)
+        if result is None:
+            raise HTTPException(404, "题目记录不存在")
+        if result["module"] != "svg" or not (result.get("artifact_svg") or result.get("artifact_html")):
+            raise HTTPException(400, "此结果不支持主观作品评分")
+        result.setdefault("reviews", []).append({"score": body.score, "note": body.note, "created_at": utcnow(), "source": "human"})
+        result["score"] = body.score
+        result["score_source"] = "human"
+        result["status"] = "review"
+        storage.save_run(run)
+        return present_run(run)
+
+    @app.get("/api/runs/{run_id}/results/{result_id}/artifact.svg")
+    async def artifact(run_id: str, result_id: str, current=Depends(session)):
+        result = next((r for r in get_run(run_id)["results"] if r["id"] == result_id), None)
+        if not result or not result.get("artifact_svg"):
+            raise HTTPException(404, "作品不存在")
+        return Response(result["artifact_svg"], media_type="image/svg+xml", headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox", "Content-Disposition": 'inline; filename="artwork.svg"'})
+
+    @app.get("/api/runs/{run_id}/results/{result_id}/artifact.html")
+    async def artifact_html(run_id: str, result_id: str, current=Depends(session)):
+        result = next((r for r in get_run(run_id)["results"] if r["id"] == result_id), None)
+        if not result or not result.get("artifact_html"):
+            raise HTTPException(404, "作品不存在")
+        # 模型写的网页：只在 sandbox 里运行脚本（不同源、读不到 Cookie），并禁止一切联网和表单。
+        policy = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; "
+                  "font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-scripts")
+        # 注入一小段脚本，把页面实际高度告诉报告页，让预览框自动撑开到能完整展示。
+        reporter = ("<script>(function(){function s(){var d=document.documentElement,b=document.body;"
+                    "parent.postMessage({modelcheckupHeight:Math.max(d.scrollHeight,b?b.scrollHeight:0)},'*')}"
+                    "addEventListener('load',s);setTimeout(s,300);setTimeout(s,1500);"
+                    "if(window.ResizeObserver)new ResizeObserver(s).observe(document.documentElement)})();</script>")
+        html = result["artifact_html"]
+        index = html.lower().rfind("</body>")
+        html = html[:index] + reporter + html[index:] if index >= 0 else html + reporter
+        return Response(html, media_type="text/html; charset=utf-8",
+                        headers={"Content-Security-Policy": policy, "Content-Disposition": 'inline; filename="animation.html"'})
+
+    @app.get("/api/runs/{run_id}/export/{format}")
+    async def export(run_id: str, format: Literal["json", "csv"], current=Depends(session)):
+        run = present_run(get_run(run_id))
+        if format == "json":
+            content, media = json.dumps(run, ensure_ascii=False, indent=2), "application/json"
+        else:
+            output = io.StringIO()
+            writer = csv.writer(output)
+            writer.writerow(["模型", "题目", "模块", "状态", "评分", "理由", "回答", "总耗时毫秒", "输入tokens", "输出tokens"])
+            for result in run["results"]:
+                values = [result["model"], result["title"], result["module"], result["status"], result["score"], result["reason"], result["answer"], result["metrics"].get("total_ms"), result["metrics"].get("input_tokens"), result["metrics"].get("output_tokens")]
+                writer.writerow(["'" + v if isinstance(v, str) and v.lstrip().startswith(("=", "+", "-", "@", "\t", "\r")) else v for v in values])
+            content, media = "\ufeff" + output.getvalue(), "text/csv; charset=utf-8"
+        return Response(content, media_type=media, headers={"Content-Disposition": f'attachment; filename="model-bench-{run_id}.{format}"'})
+
+    @app.get("/api/fingerprints")
+    async def fingerprints(current=Depends(session)):
+        return fingerprint_status(await asyncio.to_thread(store.status))
+
+    @app.get("/api/fingerprints/export")
+    async def export_fingerprints(version: str | None = None, current=Depends(session)):
+        bundle = await asyncio.to_thread(store.export_bundle, version)
+        return Response(json.dumps(bundle), media_type="application/json", headers={"Content-Disposition": 'attachment; filename="modeltrace-offline-bundle.json"'})
+
+    @app.post("/api/fingerprints/check")
+    async def check_fingerprints(current=Depends(session)):
+        return await store.check()
+
+    @app.post("/api/fingerprints/update")
+    async def update_fingerprints(body: UpdateBody, current=Depends(session)):
+        return fingerprint_status(await store.update(body.commit))
+
+    @app.post("/api/fingerprints/activate")
+    @app.post("/api/fingerprints/rollback")
+    async def activate_fingerprints(body: RollbackBody, current=Depends(session)):
+        return fingerprint_status(await asyncio.to_thread(store.rollback, body.version))
+
+    @app.delete("/api/fingerprints/{version}")
+    async def delete_fingerprints(version: str, current=Depends(session)):
+        async with maintenance:
+            check_session(current)
+            require_idle()
+            deletion = asyncio.create_task(asyncio.to_thread(store.delete, version))
+            try:
+                data = await asyncio.shield(deletion)
+            except asyncio.CancelledError:
+                await asyncio.gather(deletion, return_exceptions=True)
+                raise
+        return fingerprint_status(data)
+
+    @app.post("/api/fingerprints/import")
+    async def import_fingerprints(body: dict, current=Depends(session)):
+        return fingerprint_status(await asyncio.to_thread(store.import_bundle, body))
+
+    @app.get("/{path:path}")
+    async def frontend(path: str):
+        if path.startswith("api/"):
+            raise HTTPException(404, "接口不存在")
+        base = settings.dist_dir.resolve()
+        requested = (base / path).resolve()
+        if not requested.is_relative_to(base):
+            raise HTTPException(404)
+        if requested.is_file():
+            return FileResponse(requested)
+        if path and Path(path).suffix:
+            raise HTTPException(404)
+        index = base / "index.html"
+        if index.is_file():
+            return FileResponse(index)
+        return JSONResponse({"detail": "前端尚未构建；开发时访问 Vite 地址"}, status_code=503)
+
+    return app

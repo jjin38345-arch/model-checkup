@@ -1,0 +1,200 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { ArrowRight, Check, ChevronDown, CircleHelp, FlaskConical, Gauge, Info, KeyRound, Layers3, LoaderCircle, Plus, Search, ShieldCheck, Sparkles, Wallet } from 'lucide-vue-next'
+import type { Catalog, Model, Preview, Profile, RunConfig } from '../types'
+import { api } from '../api'
+import { errorMessage, number } from '../utils'
+import ModalDialog from './ModalDialog.vue'
+const props = defineProps<{ profiles: Profile[]; catalog: Catalog | null; loading: boolean }>()
+const emit = defineEmits<{ manageKeys: []; started: [id: string]; retry: [] }>()
+const profileId = ref('')
+const models = ref<Model[]>([])
+const selectedModels = ref<string[]>([])
+const modelSearch = ref('')
+const modelLoading = ref(false)
+const modelLoaded = ref(false)
+const modelError = ref('')
+const caseIds = ref<string[]>([])
+const repeats = ref(1)
+const maxOutput = ref(2048)
+const concurrency = ref(1)
+const contextSize = ref<4096 | 8192>(4096)
+const judgeEnabled = ref(false)
+const judgeProfile = ref('')
+const judgeModel = ref('')
+const judgeModels = ref<Model[]>([])
+const judgeLoading = ref(false)
+const judgeLoaded = ref(false)
+const judgeError = ref('')
+const busy = ref(false)
+const starting = ref(false)
+const error = ref('')
+const preview = ref<Preview | null>(null)
+const pending = ref<RunConfig | null>(null)
+const confirmed = ref(false)
+const commonDefinitions = [
+  { id: 'svg.pelican', name: '鹈鹕动画' },
+  { id: 'svg.qinshihuang', name: '秦始皇' },
+  { id: 'fingerprint.modeltrace', name: '模型指纹' },
+  { id: 'ability.candy', name: '经典糖果' },
+]
+const commonIds = new Set(commonDefinitions.map(item => item.id))
+const commonCases = computed(() => commonDefinitions.flatMap(item => {
+  const test = props.catalog?.cases.find(test => test.id === item.id)
+  return test ? [{ ...test, displayName: item.name }] : []
+}))
+const otherModules = computed(() => props.catalog?.modules.filter(module => moduleCases(module.id).length > 0) || [])
+let modelGeneration = 0
+let judgeGeneration = 0
+let catalogInitialized = false
+watch(() => props.profiles, profiles => {
+  if (!profiles.some(p => p.id === profileId.value)) profileId.value = profiles[0]?.id || ''
+  if (!profiles.some(p => p.id === judgeProfile.value)) judgeProfile.value = ''
+}, { immediate: true })
+watch(() => props.profiles.find(p => p.id === profileId.value), () => { modelGeneration++; models.value = []; selectedModels.value = []; modelLoaded.value = false; modelLoading.value = false; modelError.value = ''; preview.value = null; pending.value = null })
+watch(() => props.profiles.find(p => p.id === judgeProfile.value), () => { judgeGeneration++; judgeModels.value = []; judgeModel.value = ''; judgeLoading.value = false; judgeLoaded.value = false; judgeError.value = ''; preview.value = null; pending.value = null })
+watch(() => props.catalog, catalog => {
+  if (!catalog) return
+  caseIds.value = catalogInitialized ? caseIds.value.filter(id => catalog.cases.some(c => c.id === id)) : []
+  catalogInitialized = true
+}, { immediate: true })
+const filteredModels = computed(() => models.value.filter(m => m.id.toLowerCase().includes(modelSearch.value.trim().toLowerCase())))
+const selectedCases = computed(() => props.catalog?.cases.filter(c => caseIds.value.includes(c.id)) || [])
+const selectedModules = computed(() => new Set(selectedCases.value.map(c => c.module)).size)
+const plannedTests = computed(() => selectedModels.value.length * caseIds.value.length * repeats.value)
+const canPreview = computed(() => !busy.value && !!props.catalog && !!profileId.value && selectedModels.value.length > 0 && caseIds.value.length > 0 && Number.isInteger(maxOutput.value) && maxOutput.value >= 128 && maxOutput.value <= 8192 && (!judgeEnabled.value || (!!judgeProfile.value && !!judgeModel.value)))
+const profileName = (id: string) => props.profiles.find(p => p.id === id)?.name || '已移除的密钥'
+const moduleCases = (id: string) => props.catalog?.cases.filter(c => c.module === id && !commonIds.has(c.id)) || []
+const moduleSelected = (id: string) => moduleCases(id).filter(c => caseIds.value.includes(c.id)).length
+function toggleModule(id: string) {
+  const ids = moduleCases(id).map(c => c.id)
+  caseIds.value = ids.every(id => caseIds.value.includes(id)) ? caseIds.value.filter(id => !ids.includes(id)) : [...new Set([...caseIds.value, ...ids])]
+}
+async function fetchModels(judge = false) {
+  const id = judge ? judgeProfile.value : profileId.value
+  if (!id) return
+  const generation = judge ? ++judgeGeneration : ++modelGeneration
+  if (judge) { judgeLoading.value = true; judgeError.value = '' } else { modelLoading.value = true; modelError.value = '' }
+  try {
+    const response = await api.models(id)
+    if (generation !== (judge ? judgeGeneration : modelGeneration)) return
+    const list = [...new Map(response.models.map(model => [model.id, model])).values()]
+    if (judge) { judgeModels.value = list; judgeLoaded.value = true; if (!list.some(m => m.id === judgeModel.value)) judgeModel.value = '' }
+    else { models.value = list; modelLoaded.value = true; selectedModels.value = selectedModels.value.filter(id => list.some(m => m.id === id)) }
+  } catch (e) {
+    if (generation !== (judge ? judgeGeneration : modelGeneration)) return
+    if (judge) judgeError.value = errorMessage(e); else modelError.value = errorMessage(e)
+  } finally {
+    if (generation === (judge ? judgeGeneration : modelGeneration)) { if (judge) judgeLoading.value = false; else modelLoading.value = false }
+  }
+}
+async function showPreview() {
+  if (!canPreview.value) return
+  busy.value = true; error.value = ''; confirmed.value = false
+  const config: RunConfig = { profile_id: profileId.value, models: [...selectedModels.value], case_ids: [...caseIds.value], repeats: repeats.value, max_output_tokens: maxOutput.value, concurrency: concurrency.value, context_size: contextSize.value }
+  if (judgeEnabled.value) config.judge = { profile_id: judgeProfile.value, model: judgeModel.value }
+  const generation = modelGeneration
+  const judgeRequestGeneration = judgeGeneration
+  try {
+    const data = await api.preview(config)
+    if (generation !== modelGeneration || judgeRequestGeneration !== judgeGeneration) return
+    pending.value = config; preview.value = data
+  }
+  catch (e) { error.value = errorMessage(e) }
+  finally { busy.value = false }
+}
+async function start() {
+  if (!pending.value || !confirmed.value || starting.value) return
+  starting.value = true; error.value = ''
+  try { const run = await api.createRun(pending.value); preview.value = null; pending.value = null; emit('started', run.id) }
+  catch (e) { error.value = errorMessage(e) }
+  finally { starting.value = false }
+}
+</script>
+
+<template>
+  <section class="view">
+    <header class="page-heading"><div><h1>新建测试</h1><p>选择测试和模型，确认调用规模后开始。</p></div></header>
+    <section v-if="catalog && commonCases.length" class="panel common-tests" aria-labelledby="common-tests-title">
+      <div class="panel-heading"><h2 id="common-tests-title">常用测试</h2><div class="button-row"><button class="text-button" @click="caseIds = commonCases.map(test => test.id)">仅选常用四项</button><button class="text-button muted" :disabled="!caseIds.length" @click="caseIds = []">清空</button></div></div>
+      <div class="common-grid">
+        <label v-for="test in commonCases" :key="test.id" class="common-test case-option" :class="{ selected: caseIds.includes(test.id) }">
+          <input v-model="caseIds" type="checkbox" :value="test.id" />
+          <span><span class="common-title">{{ test.displayName }}</span><span v-if="test.description && test.description !== test.displayName && test.description !== test.title" class="case-description">{{ test.description }}</span><span v-if="test.manual || test.requires_vision" class="common-tags"><span v-if="test.manual" class="micro-tag">人工评审</span><span v-if="test.requires_vision" class="micro-tag">需要视觉</span></span></span>
+        </label>
+      </div>
+    </section>
+    <div class="builder-layout">
+      <div class="builder-sections">
+        <section class="panel">
+          <div class="step-heading"><span class="step-number">01</span><div><h2>连接与模型</h2><p>选择一把密钥，获取它可以调用的模型。</p></div><button class="text-button push-right" @click="emit('manageKeys')"><Plus :size="15" />管理密钥</button></div>
+          <div class="section-body">
+            <div v-if="!profiles.length" class="inline-empty"><KeyRound :size="24" /><div><strong>还没有可用的 API 密钥</strong><p>手动添加后即可获取模型，不需要登录任何平台。</p></div><button class="button" @click="emit('manageKeys')">添加密钥<ArrowRight :size="15" /></button></div>
+            <template v-else>
+              <label for="run-profile">测试使用的密钥</label>
+              <div class="input-action"><select id="run-profile" v-model="profileId"><option v-for="profile in profiles" :key="profile.id" :value="profile.id">{{ profile.name }} · {{ profile.protocol }}</option></select><button class="button" :disabled="modelLoading || !profileId" @click="fetchModels()"><LoaderCircle v-if="modelLoading" :size="16" class="spin" /><Layers3 v-else :size="16" />{{ modelLoading ? '获取中' : '获取模型' }}</button></div>
+              <div v-if="modelError" class="alert error" role="alert">{{ modelError }}</div>
+              <div v-if="!modelLoaded && !modelLoading" class="model-placeholder"><Layers3 :size="20" /><span>点击「获取模型」，选择本次参与测试的模型。</span></div>
+              <div v-if="modelLoaded" class="model-picker">
+                <div class="filter-bar"><div class="search-input"><Search :size="16" /><input v-model="modelSearch" aria-label="搜索可用模型" placeholder="搜索模型名称…" /></div><span class="small muted">已选 <strong>{{ selectedModels.length }}</strong> / {{ models.length }}</span></div>
+                <div class="selection-actions"><button class="text-button" :disabled="!filteredModels.length" @click="selectedModels = [...new Set([...selectedModels, ...filteredModels.map(m => m.id)])]">选择搜索结果</button><span>·</span><button class="text-button muted" :disabled="!selectedModels.length" @click="selectedModels = []">清空选择</button></div>
+                <div class="model-options"><label v-for="model in filteredModels" :key="model.id" class="model-option" :class="{ selected: selectedModels.includes(model.id) }"><input v-model="selectedModels" type="checkbox" :value="model.id" /><span class="mono">{{ model.id }}</span><Check v-if="selectedModels.includes(model.id)" :size="15" class="selected-check" /></label></div>
+                <p v-if="!filteredModels.length" class="empty-line">{{ models.length ? '没有匹配的模型，试试其他关键词。' : '服务未返回可用模型，请检查密钥权限与协议。' }}</p>
+              </div>
+            </template>
+          </div>
+        </section>
+        <details class="panel advanced-run">
+          <summary class="step-heading"><span class="step-number">02</span><div><h2>其他测试</h2><p>按需展开分类，常用测试已置顶。</p></div><span class="badge neutral push-right">共选 {{ caseIds.length }} 项</span><ChevronDown class="section-chevron muted" :size="18" /></summary>
+          <div class="section-body">
+            <div v-if="loading && !catalog" class="loading-line"><LoaderCircle class="spin" :size="19" />正在加载测试目录…</div>
+            <div v-else-if="!catalog" class="inline-empty"><Info :size="22" /><div><strong>测试目录暂不可用</strong><p>请确认本地服务已启动。</p></div><button class="button" @click="emit('retry')">重新加载</button></div>
+            <template v-else>
+              <div class="selection-actions catalog-actions"><span>{{ otherModules.length }} 个分类 · {{ otherModules.reduce((total, module) => total + moduleCases(module.id).length, 0) }} 项</span><button class="text-button muted push-right" :disabled="!caseIds.length" @click="caseIds = []">清空选择</button></div>
+              <div class="module-grid"><details v-for="module in otherModules" :key="module.id" class="module-card"><summary><input type="checkbox" :aria-label="`选择其他测试中的${module.name}全部项目`" :checked="moduleSelected(module.id) === moduleCases(module.id).length" :indeterminate="moduleSelected(module.id) > 0 && moduleSelected(module.id) < moduleCases(module.id).length" @click.stop @change="toggleModule(module.id)" /><span>{{ module.name }}</span><span class="module-count">{{ moduleSelected(module.id) }}/{{ moduleCases(module.id).length }}</span><ChevronDown :size="14" /></summary><p v-if="module.description !== module.name" class="module-description">{{ module.description }}</p><div class="case-list"><label v-for="test in moduleCases(module.id)" :key="test.id" class="case-option"><input v-model="caseIds" type="checkbox" :value="test.id" /><span><span class="case-title">{{ test.title }}<span v-if="test.manual" class="micro-tag">人工</span><span v-if="test.requires_vision" class="micro-tag">视觉</span></span><span v-if="test.description && test.description !== test.title" class="case-description">{{ test.description }}</span></span></label></div></details></div>
+              <p v-if="!otherModules.length" class="small muted">暂无其他测试。</p>
+              <p class="field-hint footnote"><CircleHelp :size="14" />N/A 表示接口或模型不支持该项测试。</p>
+            </template>
+          </div>
+        </details>
+        <details class="panel advanced-run">
+          <summary class="step-heading"><span class="step-number">03</span><div><h2>高级运行参数</h2><p>重复 {{ repeats }} 次 · 并发 {{ concurrency }} · 裁判{{ judgeEnabled ? '开启（额外费用）' : '关闭' }}</p></div><ChevronDown class="muted push-right" :size="18" /></summary>
+          <div class="section-body">
+            <div class="parameters-grid"><div><label for="repeats">每题重复</label><select id="repeats" v-model.number="repeats"><option :value="1">1 次 · 快速检查</option><option :value="2">2 次 · 观察波动</option><option :value="3">3 次 · 稳定性对照</option></select></div><div><label for="concurrency">并发请求</label><select id="concurrency" v-model.number="concurrency"><option :value="1">1 · 串行</option><option :value="2">2 · 标准</option><option :value="3">3 · 并行</option></select></div><div><label for="max-output">单次最大输出 token</label><input id="max-output" v-model.number="maxOutput" type="number" min="128" max="8192" step="1" required /><p class="field-hint">128–8,192；较小上限可能截断回答。</p></div><div><label for="context-size">长上下文测试规模</label><select id="context-size" v-model.number="contextSize"><option :value="4096">4,096 tokens</option><option :value="8192">8,192 tokens</option></select><p class="field-hint">不是服务商模型的上下文窗口声明。</p></div></div>
+            <div class="judge-section"><label class="switch-label" for="judge-enabled"><span><strong><Sparkles :size="16" />启用模型裁判</strong><span class="field-hint">可选 · 默认关闭，结果仅作辅助意见。</span></span><input id="judge-enabled" v-model="judgeEnabled" type="checkbox" role="switch" class="switch" /></label><div v-if="judgeEnabled" class="judge-fields"><div class="alert warning"><Wallet :size="17" /><span>裁判会产生额外模型调用与费用，并接收待评审的回答。你可以使用独立密钥；不会自动获取其他密钥的模型。</span></div><label for="judge-profile">裁判使用的密钥</label><div class="input-action"><select id="judge-profile" v-model="judgeProfile"><option value="">选择一把密钥</option><option v-for="profile in profiles" :key="profile.id" :value="profile.id">{{ profile.name }} · {{ profile.protocol }}</option></select><button class="button" :disabled="!judgeProfile || judgeLoading" @click="fetchModels(true)"><LoaderCircle v-if="judgeLoading" :size="15" class="spin" />获取裁判模型</button></div><label for="judge-model">裁判模型</label><select id="judge-model" v-model="judgeModel" :disabled="!judgeModels.length"><option value="">{{ judgeLoaded && !judgeModels.length ? '未返回可用裁判模型' : '请获取并选择裁判模型' }}</option><option v-for="model in judgeModels" :key="model.id" :value="model.id">{{ model.id }}</option></select><div v-if="judgeError" class="alert error" role="alert">{{ judgeError }}</div></div></div>
+          </div>
+        </details>
+      </div>
+      <aside class="run-summary panel">
+        <div class="panel-heading"><h2><Gauge :size="18" />本次体检</h2><span class="small muted">尚未开始</span></div>
+        <div class="summary-body"><div class="summary-count"><strong>{{ number(plannedTests) }}</strong><span>项计划测试</span></div><p class="summary-equation">{{ selectedModels.length }} 个模型 × {{ caseIds.length }} 个测试 × {{ repeats }} 次</p><dl class="summary-list"><div><dt>已选分类</dt><dd>{{ selectedModules }} / {{ catalog?.modules.length ?? '—' }}</dd></div><div><dt>输出上限 / 次</dt><dd>{{ number(maxOutput) }} tokens</dd></div><div><dt>并发</dt><dd>{{ concurrency }} 个请求</dd></div><div><dt>模型裁判</dt><dd :class="{ 'accent-text': judgeEnabled }">{{ judgeEnabled ? '已启用 · 额外费用' : '未启用' }}</dd></div></dl><div class="cost-note"><Wallet :size="17" /><p>API 调用会消耗所选账户额度。实际费用以服务商账单为准；预览只估算规模，不发起测试。</p></div><div v-if="selectedCases.some(c => c.manual)" class="small muted summary-hint">部分测试需要人工评审，完成后可逐题评分。</div><div v-if="selectedCases.some(c => c.requires_vision)" class="small muted summary-hint">含视觉测试：不支持的模型将标记为 N/A。</div><div v-if="error && !preview" class="alert error" role="alert">{{ error }}</div><button class="button primary full-width" :disabled="!canPreview" @click="showPreview"><LoaderCircle v-if="busy" :size="17" class="spin" /><template v-else>预览并确认<ArrowRight :size="17" /></template></button><p class="summary-bottom">{{ !profileId ? '先添加一把 API 密钥' : !selectedModels.length ? '请获取并选择至少一个模型' : !caseIds.length ? '请至少选择一个测试项' : judgeEnabled && !judgeModel ? '请选择裁判密钥和模型' : '下一步确认后才会产生模型调用' }}</p></div>
+      </aside>
+    </div>
+    <p class="page-footnote"><ShieldCheck :size="14" />指纹相似度不是真假概率，未知模型拒绝强行判断。编程测试只评估回答，不执行生成代码。</p>
+    <ModalDialog v-if="preview && pending" title="确认这次模型体检" :busy="starting" wide @close="preview = null; pending = null; error = ''">
+      <p class="muted modal-intro">以下规模来自本地服务预览。确认后将真实调用所选 API。</p>
+      <div class="preview-metrics"><div><span>预计请求</span><strong>{{ number(preview.requests) }}</strong></div><div><span>预估输入 tokens</span><strong>{{ number(preview.estimated_input_tokens) }}</strong></div><div><span>最大输出 tokens</span><strong>{{ number(preview.max_output_tokens) }}</strong></div></div>
+      <dl class="confirmation-list"><div><dt>测试密钥</dt><dd>{{ profileName(pending.profile_id) }}</dd></div><div><dt>参与模型</dt><dd class="model-chip-list"><span v-for="model in pending.models" :key="model" class="badge neutral mono">{{ model }}</span></dd></div><div><dt>测试规模</dt><dd>{{ pending.case_ids.length }} 项 × {{ pending.repeats }} 次；并发 {{ pending.concurrency }}</dd></div><div><dt>裁判</dt><dd>{{ pending.judge ? `${profileName(pending.judge.profile_id)} / ${pending.judge.model}（额外花费）` : '关闭，不产生裁判调用' }}</dd></div></dl>
+      <div v-if="preview.warnings.length" class="alert warning"><Info :size="18" /><ul><li v-for="warning in preview.warnings" :key="warning">{{ warning }}</li></ul></div>
+      <label class="consent"><input v-model="confirmed" type="checkbox" :disabled="starting" /><span>我已了解调用规模及可能产生的费用，同意将测试内容{{ pending.judge ? '及裁判所需回答' : '' }}发送至对应模型服务。</span></label>
+      <div v-if="error" class="alert error" role="alert">{{ error }}</div>
+      <template #footer><button class="button" :disabled="starting" @click="preview = null; pending = null; error = ''">返回调整</button><button class="button primary" :disabled="!confirmed || starting" @click="start"><LoaderCircle v-if="starting" :size="16" class="spin" /><FlaskConical v-else :size="16" />{{ starting ? '正在创建…' : '确认开始测试' }}</button></template>
+    </ModalDialog>
+  </section>
+</template>
+
+<style scoped>
+.common-tests { margin-bottom: 20px; }
+.common-tests .panel-heading { flex-wrap: wrap; }
+.common-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 16px 20px 20px; }
+.common-grid .common-test { border: 1px solid var(--border); border-radius: 7px; padding: 13px; }
+.common-grid .common-test:hover { border-color: var(--border-strong); }
+.common-grid .common-test.selected { background: var(--selected); border-color: var(--primary); }
+.common-test > span { min-width: 0; }
+.common-title { display: block; font-weight: 600; }
+.common-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+.advanced-run:not([open]) > .step-heading { border-bottom: 0; }
+.advanced-run:not([open]) > .step-heading > svg { transform: rotate(-90deg); }
+.advanced-run .step-heading > div { min-width: 0; }
+@media (max-width: 680px) { .common-grid { grid-template-columns: 1fr; padding: 14px 16px; } }
+</style>

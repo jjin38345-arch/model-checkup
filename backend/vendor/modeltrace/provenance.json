@@ -1,0 +1,27 @@
+{
+  "repository": "https://github.com/xqy2006/ModelTrace",
+  "code_commit": "09a0ae5009d943aa6cb5dd3c914b83b7e70826ac",
+  "license": "MIT",
+  "initial_data_commit": "09a0ae5009d943aa6cb5dd3c914b83b7e70826ac",
+  "files": {
+    "fingerprint.py": {
+      "upstream_git_blob_sha1": "9f0d1663fd21da51bd6c07379436dcca3d0cbc0c",
+      "vendored_sha256": "403af0559f0966186eb033e2b0620563b13c0229965a276ec874572de8b36b6b",
+      "modification": "Only replace the absolute v6_portable import with a relative package import and provenance comment; statistical code and prompt generator unchanged."
+    },
+    "v6_portable.py": {
+      "upstream_git_blob_sha1": "9e61d3c8113a3af343b2c561484a1210d3274b96",
+      "vendored_sha256": "cf2369603747d69a8b838468bf0d812b9d5e3b4f7b17ad23f366ce863883b3bd"
+    },
+    "LICENSE": {
+      "upstream_git_blob_sha1": "ce5be481b5259e4df7a182d6df0b2f21661f21a6",
+      "vendored_sha256": "238afb57e498990742f84b9ce6167b4e256ac06104a9938ce953bc41c14bea51"
+    },
+    "data/unified_bank.json": {
+      "upstream_git_blob_sha1": "c58e68e8c9dcd44300ddd83a34ccb3ab704b93ed",
+      "sha256": "77e3a4b469ffdd8de4a546cc790cf71b72caf6e3de777ccb82e2ce9d39b697f7"
+    }
+  },
+  "local_adapter": "validation.py, app/fingerprint.py and app/fingerprint_updates.py are local adapters. Data updates never replace vendored Python.",
+  "checksum_note": "SHA256 and Git blob IDs provide traceability, not digital signatures or model identity authentication."
+}

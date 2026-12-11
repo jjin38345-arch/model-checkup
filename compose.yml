@@ -1,0 +1,36 @@
+name: model-bench
+services:
+  model-bench:
+    image: local/model-bench:0.2.6
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${BENCH_PORT:-8789}:8789"
+    environment:
+      TZ: Asia/Shanghai
+      BENCH_DATA_DIR: /app/data
+      BENCH_RUNTIME: docker
+      BENCH_PUBLIC_PORT: "${BENCH_PORT:-8789}"
+      BENCH_HOSTS: localhost,127.0.0.1
+      BENCH_ORIGINS: http://127.0.0.1:${BENCH_PORT:-8789},http://localhost:${BENCH_PORT:-8789}
+    volumes:
+      - model_bench_data:/app/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 768m
+    cpus: 2
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"
+volumes:
+  model_bench_data:

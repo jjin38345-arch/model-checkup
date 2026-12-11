@@ -1,0 +1,7 @@
+# 统一换行：脚本按各自平台要求，其余文本在仓库里存 LF
+* text=auto eol=lf
+*.sh text eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.zip binary
