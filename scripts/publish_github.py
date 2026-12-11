@@ -12,7 +12,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DESCRIPTION = "本地优先的模型体检台：能力题、ModelTrace 指纹、兼容性、测速、SVG/动画作品评审"
+DESCRIPTION = "本地运行的大模型体检工具：能力题、行为指纹、兼容性、测速"
 FORBIDDEN = re.compile(
     r"^(data|\.data|release|backups|\.tmp|\.venv)/|(^|/)(node_modules|__pycache__|\.pytest_cache)/|^frontend/dist/"
     r"|(^|/)\.env$|\.(sqlite3|sqlite3-wal|sqlite3-shm|zip|log|pyc)$|(^|/)native\.(json|lock)$")
@@ -106,6 +106,7 @@ def main():
         run("gh", "repo", "create", full, f"--{visibility}", "--description", DESCRIPTION)
     else:
         print(f"\n==> 仓库 {full} 已存在，直接推送")
+        run("gh", "repo", "edit", full, "--description", DESCRIPTION, check=False)
     url = f"https://github.com/{full}.git"
     if run("git", "remote", "get-url", "origin", check=False).returncode:
         run("git", "remote", "add", "origin", url)

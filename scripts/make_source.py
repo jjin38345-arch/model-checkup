@@ -20,7 +20,7 @@ paths = [ROOT / name for name in (
 for directory, suffixes in (
     ("backend/app", {".py"}), ("backend/vendor", {".py"}), ("backend/tests", {".py"}),
     ("frontend/src", {".ts", ".vue", ".css"}), ("packs/assets", {".png"}),
-    ("scripts", {".py", ".cmd", ".sh"}),
+    ("scripts", {".py", ".cmd", ".sh"}), ("docs", {".md", ".png"}),
 ):
     paths.extend(p for p in (ROOT / directory).rglob("*") if p.is_file() and p.suffix in suffixes and "__pycache__" not in p.parts)
 
