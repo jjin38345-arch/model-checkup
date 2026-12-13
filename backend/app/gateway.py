@@ -19,6 +19,8 @@ MAX_MODELS_BYTES = 1024 * 1024
 MAX_MODELS = 1000
 TOTAL_TIMEOUT = 180.0
 READ_TIMEOUT = 30.0
+#: Upper bound for per-question limits (artwork questions on high reasoning effort can take tens of minutes).
+MAX_TIMEOUT = 7200.0
 _KINDS = {"unsupported", "auth", "network", "rate_limit", "upstream", "invalid_response", "timeout"}
 _SAFE_MESSAGES = {
     "unsupported": "所选接口明确不支持该协议或功能。",
@@ -461,9 +463,9 @@ class Gateway:
     def __init__(self, base_url: str):
         self.base_url = normalize_base_url(base_url)
 
-    def _client(self) -> httpx.AsyncClient:
+    def _client(self, read: float = READ_TIMEOUT) -> httpx.AsyncClient:
         return httpx.AsyncClient(base_url=self.base_url, follow_redirects=False, trust_env=False,
-                                 timeout=httpx.Timeout(connect=10.0, read=READ_TIMEOUT, write=30.0, pool=10.0))
+                                 timeout=httpx.Timeout(connect=10.0, read=read, write=30.0, pool=10.0))
 
     @staticmethod
     def _headers(key: str, protocol: str = "chat") -> dict:
@@ -514,12 +516,19 @@ class Gateway:
             raise GatewayError("network", retryable=True) from None
 
     async def generate(self, key: str, model: str, protocol: str, messages: list[dict],
-                       max_tokens: int | None = 1024, tools: list | None = None, json_mode: bool = False) -> dict:
+                       max_tokens: int | None = 1024, tools: list | None = None, json_mode: bool = False,
+                       timeout: float | None = None) -> dict:
+        """``timeout``: whole-request limit in seconds for slow artwork questions (default TOTAL_TIMEOUT).
+        A long limit also allows long silent gaps, since reasoning models may stream nothing while thinking."""
         state = _StreamState(time.perf_counter())
         try:
+            if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 1 <= timeout <= MAX_TIMEOUT):
+                raise GatewayError("invalid_response")
+            total = TOTAL_TIMEOUT if timeout is None else float(timeout)
             payload = _build_payload(model, protocol, messages, max_tokens, tools, json_mode)
             path = {"chat": "/v1/chat/completions", "responses": "/v1/responses", "messages": "/v1/messages"}[protocol]
-            async with asyncio.timeout(TOTAL_TIMEOUT), self._client() as client:
+            client = self._client() if timeout is None else self._client(read=total)
+            async with asyncio.timeout(total), client:
                 async with client.stream("POST", path, headers=self._headers(key, protocol), json=payload) as response:
                     if response.status_code != 200:
                         body = await self._read_limited(response, MAX_RESPONSE_BYTES)

@@ -56,6 +56,8 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(score_case(case, {"text": latex})["status"], "passed")  # LaTeX 包装 + 结尾假设段
         for cid in ("svg.pelican", "svg.qinshihuang"):
             self.assertGreaterEqual(get_case(cid)["min_output_tokens"], 8192)
+        self.assertEqual(get_case("svg.qinshihuang")["timeout_seconds"], 3600)  # 复杂作品生成很慢
+        self.assertEqual(get_case("svg.pelican")["timeout_seconds"], 1800)
         self.assertNotEqual(case["license"], "CC0-1.0")
         for item in public_catalog()["cases"]:
             self.assertNotEqual(item["description"], item["title"])

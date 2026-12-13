@@ -37,7 +37,7 @@ class MockGateway:
             raise GatewayError("auth")
         return [{"id": name} for name in ("mock-precise", "mock-variable", "mock-slow")]
 
-    async def generate(self, key, model, protocol, messages, max_tokens=1024, tools=None, json_mode=False):
+    async def generate(self, key, model, protocol, messages, max_tokens=1024, tools=None, json_mode=False, timeout=None):
         await asyncio.sleep(8 if model == "mock-slow" else 0.08)
         if protocol == "messages" and json_mode:
             raise GatewayError("unsupported")

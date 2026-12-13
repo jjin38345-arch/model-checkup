@@ -6,7 +6,7 @@ from .fingerprint_updates import update_network_options
 
 
 class AppPreferences(BaseModel):
-    font_size: Literal[14, 16, 18, 20] = 14
+    font_size: Literal[14, 16, 18, 20] = 16
     update_proxy_mode: Literal["system", "direct", "custom"] = "system"
     update_proxy_url: str = Field(default="", max_length=512)
     fingerprint_engine: Literal["dubias", "modeltrace", "both"] = "dubias"
@@ -33,12 +33,21 @@ class Preferences:
     def __init__(self, storage):
         self.storage = storage
 
+    def _stored(self) -> dict:
+        stored = dict(self.storage.meta("app_preferences") or {})
+        # 0.3.1 起默认字号为 16。旧版保存其他设置时会顺带写入当时的默认 14，
+        # 只有用户亲自改过字号（font_size_chosen）才保留存下的值。
+        if not stored.get("font_size_chosen"):
+            stored.pop("font_size", None)
+        return stored
+
     def get(self):
-        return AppPreferences.model_validate(self.storage.meta("app_preferences") or {}).model_dump()
+        return AppPreferences.model_validate(self._stored()).model_dump()
 
     def save(self, changes):
+        chosen = "font_size" in changes or bool(self._stored().get("font_size_chosen"))
         merged = AppPreferences.model_validate(self.get() | changes).model_dump()
-        self.storage.set_meta("app_preferences", merged)
+        self.storage.set_meta("app_preferences", {**merged, "font_size_chosen": chosen})
         return merged
 
     def network(self):

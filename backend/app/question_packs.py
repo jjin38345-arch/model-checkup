@@ -72,7 +72,7 @@ class QuestionPacks:
 
     def public(self):
         catalog = self.catalog()
-        allowed = {"id", "title", "module", "description", "estimated_input_tokens", "max_output_tokens", "manual", "requires_vision"}
+        allowed = {"id", "title", "module", "description", "estimated_input_tokens", "max_output_tokens", "manual", "requires_vision", "timeout_seconds"}
         catalog["cases"] = [{k: v for k, v in case.items() if k in allowed} for case in catalog["cases"]]
         return catalog
 

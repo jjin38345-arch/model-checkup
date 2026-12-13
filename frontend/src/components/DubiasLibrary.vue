@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { AlertCircle, ArrowDownToLine, CheckCircle2, Fingerprint, LoaderCircle, RefreshCw, Repeat2, Trash2 } from 'lucide-vue-next'
-import type { DubiasCheck, FingerprintStatus } from '../types'
+import type { DubiasCheck, FingerprintEngineId, FingerprintStatus } from '../types'
 import { api } from '../api'
 import { dateTime, errorMessage, number } from '../utils'
 import ModalDialog from './ModalDialog.vue'
 
 // Dubias 指纹库：程序内置一份；在线更新只下载数据（bundle.json + 检测器），校验并自检通过后才启用。
+const props = defineProps<{ engine?: FingerprintEngineId }>()
 const emit = defineEmits<{ notify: [message: string]; openSettings: [] }>()
 const data = ref<FingerprintStatus | null>(null)
 const loading = ref(true)
@@ -59,7 +60,7 @@ onMounted(load)
 <template>
   <section class="dubias-library" aria-label="Dubias 指纹库">
     <div class="library-heading">
-      <div><h2>Dubias 指纹库 <span v-if="data?.selected_engine !== 'modeltrace'" class="badge success">使用中</span></h2><p class="small muted">默认引擎。数据来自 Ikaleio/dubias，覆盖 GPT、Claude、Gemini、DeepSeek、Qwen 等常见模型家族。</p></div>
+      <div><h2>Dubias 指纹库 <span v-if="(props.engine ?? data?.selected_engine) !== 'modeltrace'" class="badge success">使用中</span></h2><p class="small muted">默认引擎。数据来自 Ikaleio/dubias，覆盖 GPT、Claude、Gemini、DeepSeek、Qwen 等常见模型家族。</p></div>
       <button class="button primary" :disabled="checking || busy || loading" @click="checkUpdates"><LoaderCircle v-if="checking" class="spin" :size="16" /><RefreshCw v-else :size="16" />{{ checking ? '正在检查…' : '检查 Dubias 更新' }}</button>
     </div>
     <div v-if="error && !confirmation" class="alert error" role="alert">{{ error }}<button v-if="!data" class="text-button" @click="load">重试</button></div>

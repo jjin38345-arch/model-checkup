@@ -106,7 +106,7 @@ async function lock() {
 }
 onMounted(() => {
   try { const saved = localStorage.getItem('model-checkup-theme'); theme.value = saved === 'dark' || (saved !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light' } catch { /* Theme preference is optional. */ }
-  try { applyFontSize(Number(localStorage.getItem('model-checkup-font-size'))) } catch { /* Presentation preference is optional. */ }
+  try { applyFontSize(Number(localStorage.getItem('model-checkup-font-size')) || 16) } catch { applyFontSize(16) }
   applyTheme(); readRoute(); window.addEventListener('hashchange', readRoute); window.addEventListener('vault-session-expired', onExpired); void boot()
 })
 onBeforeUnmount(() => { clearTimeout(toastTimer); window.removeEventListener('hashchange', readRoute); window.removeEventListener('vault-session-expired', onExpired) })

@@ -163,7 +163,7 @@ def test_profile_in_use_cannot_be_edited(client, judge):
 def test_display_and_proxy_settings_are_local_and_opt_in(client):
     assert client.get("/api/settings").status_code == 401
     headers = unlock(client)
-    defaults = {"font_size": 14, "update_proxy_mode": "system", "update_proxy_url": "",
+    defaults = {"font_size": 16, "update_proxy_mode": "system", "update_proxy_url": "",
                 "fingerprint_engine": "dubias", "tokenizer_probe": False}
     assert client.get("/api/settings").json() == defaults
     fixture = {"update_proxy_mode": "custom", "update_proxy_url": "http://proxy-user:proxy-password@localhost:7897"}
@@ -176,6 +176,17 @@ def test_display_and_proxy_settings_are_local_and_opt_in(client):
     response = client.patch("/api/settings", headers=headers, json={"update_proxy_mode": "custom", "update_proxy_url": "http://host.docker.internal:7897/"})
     assert response.json() == {**defaults, "font_size": 18, "update_proxy_mode": "custom", "update_proxy_url": "http://host.docker.internal:7897"}
     assert client.app.state.fingerprint_store._network() == {"mode": "custom", "url": "http://host.docker.internal:7897"}
+
+
+def test_old_saved_default_font_becomes_16_but_explicit_choice_stays(client):
+    headers = unlock(client)
+    storage = client.app.state.storage
+    storage.set_meta("app_preferences", {"font_size": 14, "update_proxy_mode": "direct", "update_proxy_url": ""})
+    assert client.get("/api/settings").json()["font_size"] == 16  # 旧版顺带存下的默认值
+    assert client.get("/api/settings").json()["update_proxy_mode"] == "direct"
+    client.patch("/api/settings", headers=headers, json={"font_size": 14})
+    client.patch("/api/settings", headers=headers, json={"tokenizer_probe": True})
+    assert client.get("/api/settings").json()["font_size"] == 14  # 用户亲自选的保留
 
 
 def test_change_password_requires_csrf_and_relocks(client):

@@ -120,7 +120,7 @@ async function start() {
       <div class="common-grid">
         <label v-for="test in commonCases" :key="test.id" class="common-test case-option" :class="{ selected: caseIds.includes(test.id) }">
           <input v-model="caseIds" type="checkbox" :value="test.id" />
-          <span><span class="common-title">{{ test.displayName }}</span><span v-if="test.description && test.description !== test.displayName && test.description !== test.title" class="case-description">{{ test.description }}</span><span v-if="test.manual || test.requires_vision" class="common-tags"><span v-if="test.manual" class="micro-tag">人工评审</span><span v-if="test.requires_vision" class="micro-tag">需要视觉</span></span></span>
+          <span><span class="common-title">{{ test.displayName }}</span><span v-if="test.description && test.description !== test.displayName && test.description !== test.title" class="case-description">{{ test.description }}</span><span v-if="test.manual || test.requires_vision || test.timeout_seconds" class="common-tags"><span v-if="test.manual" class="micro-tag">人工评审</span><span v-if="test.requires_vision" class="micro-tag">需要视觉</span><span v-if="test.timeout_seconds" class="micro-tag" :title="`生成很慢，单次请求最长等待 ${Math.round(test.timeout_seconds / 60)} 分钟`">最长等 {{ Math.round(test.timeout_seconds / 60) }} 分钟</span></span></span>
         </label>
       </div>
     </section>

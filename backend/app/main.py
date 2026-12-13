@@ -221,7 +221,7 @@ def create_app(settings: Settings | None = None, gateway=None):
 
     @app.get("/api/status")
     async def status(request: Request):
-        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.3.0"}
+        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.3.1"}
 
     @app.post("/api/vault/setup")
     async def setup(body: PasswordBody):
@@ -459,8 +459,10 @@ def create_app(settings: Settings | None = None, gateway=None):
         policy = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; "
                   "font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-scripts")
         # 注入一小段脚本，把页面实际高度告诉报告页，让预览框自动撑开到能完整展示。
+        # 只在内容超出可视区域时才请求加高：很多页面用 100vh 撑满窗口，按 scrollHeight 直接放大会越撑越高。
         reporter = ("<script>(function(){function s(){var d=document.documentElement,b=document.body;"
-                    "parent.postMessage({modelcheckupHeight:Math.max(d.scrollHeight,b?b.scrollHeight:0)},'*')}"
+                    "parent.postMessage({modelcheckupHeight:Math.max(d.scrollHeight,b?b.scrollHeight:0),"
+                    "modelcheckupViewport:innerHeight},'*')}"
                     "addEventListener('load',s);setTimeout(s,300);setTimeout(s,1500);"
                     "if(window.ResizeObserver)new ResizeObserver(s).observe(document.documentElement)})();</script>")
         html = result["artifact_html"]

@@ -92,6 +92,10 @@ class Runner:
                             else "指纹同时运行 Dubias 和 ModelTrace，共六条长整数挑战，请求和费用是单个引擎的两倍。")
             if mode["tokenizer_probe"]:
                 warnings.append("已开启分词器探测：每个模型每轮另发若干条很短的请求（通常约 12 条，按最多 22 条估算），结果只作参考。")
+        slow = [c for c in cases if c.get("timeout_seconds")]
+        if slow:
+            warnings.append("、".join(f"{c['title']}最长等 {c['timeout_seconds'] // 60} 分钟" for c in slow)
+                            + "：作品类题目生成很慢（高推理强度可能要几十分钟），期间会一直显示进行中；超时后不自动重发。")
         if any(c["module"] == "context" for c in cases):
             warnings.append("长上下文长度是估算，不同分词器的实际 token 数量不同。")
         return {
@@ -172,7 +176,7 @@ class Runner:
         snapshot = self.engine.snapshot()
         current_version = snapshot.get("id", snapshot.get("version", "unknown"))
         if "fingerprint" in modules.values() and current_version != run.get("fingerprint_version"):
-            raise ValueError(f"本记录使用的指纹引擎或指纹库（{str(run.get('fingerprint_version'))[:15]}）与当前设置（{str(current_version)[:15]}）不同；请先在设置或指纹库页切回原来的引擎和版本再重试，以免同一份报告混用")
+            raise ValueError(f"本记录使用的指纹引擎或指纹库（{str(run.get('fingerprint_version'))[:15]}）与当前设置（{str(current_version)[:15]}）不同；请先在「指纹库」页切回原来的引擎和版本再重试，以免同一份报告混用")
         run.setdefault("retry_history", []).append({"at": utcnow(), "items": len(jobs), "endpoint": profile["base_url"], "protocol": profile["protocol"]})
         run["endpoint"], run["protocol"] = profile["base_url"], profile["protocol"]
         run["status"] = "queued"
@@ -294,7 +298,8 @@ class Runner:
                 return response
             except GatewayError as error:
                 attempts.append({"stage": label, "attempt": attempt + 1, "status": "error", "kind": error.kind, "reason": str(error), "metrics": getattr(error, "metrics", {}) or {"total_ms": (time.perf_counter() - started) * 1000}})
-                if attempt == 0 and error.retryable and not error.partial:
+                # 已经等满了很长时限的超时不再自动重发，避免再等几十分钟、再计一次费
+                if attempt == 0 and error.retryable and not error.partial and not (error.kind == "timeout" and kwargs.get("timeout")):
                     await asyncio.sleep(0.5)
                     continue
                 raise
@@ -305,6 +310,10 @@ class Runner:
         result["case_snapshot"] = {k: case[k] for k in ("messages", "expected", "scorer", "pack_version", "source", "license", "asset_sha256", "token_estimation") if k in case}
         result["output_limit"] = cap
         base = {"gateway": self.gateway or Gateway(profile["base_url"]), "key": key, "model": model, "protocol": profile["protocol"], "max_tokens": cap}
+        if case.get("timeout_seconds"):
+            # 作品类题目生成很慢：放宽单次请求的等待时间（指纹、裁判等其他请求仍用默认值）
+            base["timeout"] = case["timeout_seconds"]
+            result["timeout_seconds"] = case["timeout_seconds"]
         try:
             if case["module"] == "fingerprint":
                 outputs = []

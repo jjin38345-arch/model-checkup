@@ -53,7 +53,8 @@
       "estimated_input_tokens": 53,
       "source": "用户提供的题目",
       "license": "用户提供题面，未单独声明许可",
-      "min_output_tokens": 8192
+      "min_output_tokens": 8192,
+      "timeout_seconds": 1800
     },
     {
       "id": "svg.qinshihuang",
@@ -84,7 +85,8 @@
       "source": "用户提供的题目",
       "license": "用户提供题面，未单独声明许可",
       "estimated_input_tokens": 255,
-      "min_output_tokens": 8192
+      "min_output_tokens": 8192,
+      "timeout_seconds": 3600
     },
     {
       "id": "svg.dashboard",

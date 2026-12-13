@@ -15,12 +15,21 @@ const busy = ref(false)
 const artifact = computed(() => safeArtifactUrl(props.result.artifact_url, window.location.origin))
 const artifactFailed = ref(false)
 const frame = ref<HTMLIFrameElement>()
-const frameHeight = ref(560)
-// 沙箱页面通过 postMessage 报告自身高度；只接受来自本预览框的消息，并限制在 320–1600px
+const frameHeight = ref(480)
+let grows = 0
+// 预览框默认按 16:10 的比例（360–720px）；只有页面内容确实放不下时才加高，最多 1200px、调整 3 次。
+// 用 100vh 撑满窗口的页面不会因此越撑越高。只接受来自本预览框的消息。
+function fitFrame() {
+  const width = frame.value?.clientWidth ?? 0
+  if (width > 0) { frameHeight.value = Math.round(Math.min(Math.max(width * 0.625, 360), 720)); grows = 0 }
+}
 function onFrameMessage(event: MessageEvent) {
   if (!frame.value || event.source !== frame.value.contentWindow) return
-  const height = Number((event.data as { modelcheckupHeight?: unknown } | null)?.modelcheckupHeight)
-  if (Number.isFinite(height) && height > 0) frameHeight.value = Math.min(Math.max(Math.ceil(height) + 4, 320), 1600)
+  const data = event.data as { modelcheckupHeight?: unknown; modelcheckupViewport?: unknown } | null
+  const height = Number(data?.modelcheckupHeight), viewport = Number(data?.modelcheckupViewport)
+  if (!Number.isFinite(height) || height <= 0 || !Number.isFinite(viewport) || height <= viewport + 2 || grows >= 3) return
+  grows += 1
+  frameHeight.value = Math.min(Math.max(Math.ceil(height) + 4, frameHeight.value), 1200)
 }
 function fullscreen() { void frame.value?.requestFullscreen?.() }
 onMounted(() => window.addEventListener('message', onFrameMessage))
@@ -51,7 +60,7 @@ async function save() {
       <details v-if="result.case_snapshot" class="nested-details"><summary>本次题面与评分依据</summary><template v-for="(message, i) in result.case_snapshot.messages" :key="i"><pre v-if="typeof message.content === 'string'">{{ message.content }}</pre><template v-else v-for="(part, j) in message.content" :key="j"><pre v-if="part.type === 'text'">{{ part.text }}</pre><img v-else-if="part.type === 'image_url' && part.image_url?.url.startsWith('data:image/png;base64,')" :src="part.image_url.url" alt="本次测试的原始题图" style="max-width:100%;max-height:480px" /></template></template><p class="small muted">来源 {{ result.case_snapshot.source }} · 题包 {{ result.case_snapshot.pack_version }}</p><pre>评分器：{{ result.case_snapshot.scorer }}\n参考答案：{{ json(result.case_snapshot.expected) }}</pre></details>
       <div class="performance-grid"><div><span><Timer :size="13" />首事件</span><strong>{{ number(result.metrics.first_event_ms) }} <small>ms</small></strong></div><div><span><Zap :size="13" />首文本</span><strong>{{ number(result.metrics.first_text_ms) }} <small>ms</small></strong></div><div><span><Clock3 :size="13" />总耗时</span><strong>{{ number(result.metrics.total_ms) }} <small>ms</small></strong></div><div><span>输入 / 输出 tokens</span><strong>{{ number(result.metrics.input_tokens) }} / {{ number(result.metrics.output_tokens) }}</strong></div><div><span>端到端 token 吞吐</span><strong>{{ number(result.metrics.tokens_per_second, 1) }} <small>tok/s</small></strong></div></div>
       <details class="nested-details"><summary>模型原始回答<span class="small muted">纯文本 · 不执行代码</span></summary><pre v-if="result.answer" class="answer-text">{{ result.answer }}</pre><p v-else class="answer-empty">{{ result.status === 'unsupported' ? '模型不支持此测试，N/A 不参与能力评分。' : result.status === 'error' ? '此次请求未获得有效回答，请查看判定说明与尝试记录。' : result.status === 'cancelled' ? '此项已取消，没有可用回答。' : '暂无回答内容。' }}</p></details>
-      <div v-if="artifact && isHtml" class="artifact-preview"><h3>生成结果预览 · 动画</h3><iframe ref="frame" :src="artifact" sandbox="allow-scripts" referrerpolicy="no-referrer" loading="lazy" title="模型生成的 HTML 动画" :style="{ width: '100%', height: `${frameHeight}px`, border: '1px solid var(--border)', borderRadius: '8px', background: '#fff', resize: 'vertical', display: 'block' }" /><p class="small muted">在隔离沙箱中播放：不能联网、读不到本工作台的数据。高度会自动适配，也可拖动右下角调整。<button class="text-button" type="button" @click="fullscreen"><Maximize2 :size="13" />全屏</button> · <a :href="artifact" target="_blank" rel="noopener noreferrer">新窗口打开</a></p></div><div v-else-if="artifact && !artifactFailed" class="artifact-preview"><h3>生成结果预览</h3><img :src="artifact" alt="模型生成的 SVG 结果，仅作为图像预览" loading="lazy" @error="artifactFailed = true" /><p class="small muted">通过图像标签显示，不执行 SVG 脚本或回答内容。</p></div><p v-else-if="result.artifact_url" class="small muted">预览不可用或地址未通过同源安全检查；可在导出的记录中查看原始信息。</p>
+      <div v-if="artifact && isHtml" class="artifact-preview"><h3>生成结果预览 · 动画</h3><iframe ref="frame" :src="artifact" sandbox="allow-scripts" referrerpolicy="no-referrer" loading="lazy" title="模型生成的 HTML 动画" @load="fitFrame" :style="{ width: '100%', height: `${frameHeight}px`, border: '1px solid var(--border)', borderRadius: '8px', background: '#fff', resize: 'vertical', display: 'block' }" /><p class="small muted">在隔离沙箱中播放：不能联网、读不到本工作台的数据。默认按 16:10 显示，内容放不下时自动加高，也可拖动右下角调整。<button class="text-button" type="button" @click="fullscreen"><Maximize2 :size="13" />全屏</button> · <a :href="artifact" target="_blank" rel="noopener noreferrer">新窗口打开</a></p></div><div v-else-if="artifact && !artifactFailed" class="artifact-preview"><h3>生成结果预览</h3><img :src="artifact" alt="模型生成的 SVG 结果，仅作为图像预览" loading="lazy" @error="artifactFailed = true" /><p class="small muted">通过图像标签显示，不执行 SVG 脚本或回答内容。</p></div><p v-else-if="result.artifact_url" class="small muted">预览不可用或地址未通过同源安全检查；可在导出的记录中查看原始信息。</p>
       <details v-if="result.fingerprint != null" class="nested-details"><summary>指纹原始数据<span class="small muted">高级 · 非真伪概率</span></summary><p class="small muted">只描述与库内数据的相似程度。覆盖不足或未知模型不应强行判断。</p><pre>{{ json(result.fingerprint) }}</pre></details>
       <details v-if="result.judge != null" class="nested-details"><summary>裁判意见<span class="small muted">辅助评审，不替代人工</span></summary><pre>{{ json(result.judge) }}</pre></details>
       <details v-if="result.attempts?.length" class="nested-details"><summary>请求尝试记录 <span class="count">{{ result.attempts.length }}</span></summary><pre>{{ json(result.attempts) }}</pre></details>

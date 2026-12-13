@@ -293,7 +293,8 @@
       "source": "用户提供的经典糖果题",
       "license": "用户提供题面，未单独声明许可",
       "estimated_input_tokens": 159,
-      "min_output_tokens": 4096
+      "min_output_tokens": 4096,
+      "timeout_seconds": 900
     },
     {
       "id": "ability.unknown",

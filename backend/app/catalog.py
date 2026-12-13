@@ -24,7 +24,7 @@ MODULES = (
     {"id": "coding", "name": "代码理解", "description": "只阅读代码和定位错误，绝不执行模型代码"},
     {"id": "context", "name": "长上下文", "description": "4K/8K 可解释估计长度的前中后精确检索"},
 )
-_PUBLIC_FIELDS = {"id", "title", "module", "description", "estimated_input_tokens", "max_output_tokens", "manual", "requires_vision", "json_mode", "requires_tools", "context_position", "context_sizes"}
+_PUBLIC_FIELDS = {"id", "title", "module", "description", "estimated_input_tokens", "max_output_tokens", "manual", "requires_vision", "json_mode", "requires_tools", "context_position", "context_sizes", "timeout_seconds"}
 
 
 def _freeze(value):

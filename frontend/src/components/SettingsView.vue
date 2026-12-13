@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ArrowDownToLine, Fingerprint, FolderOpen, Globe2, LoaderCircle, LockKeyhole, Power, Server, Trash2, Type, Upload } from 'lucide-vue-next'
+import { ArrowDownToLine, FolderOpen, Globe2, LoaderCircle, LockKeyhole, Power, Server, Trash2, Type, Upload } from 'lucide-vue-next'
 import { api } from '../api'
 import type { AppPreferences, QuestionPack, RuntimeInfo } from '../types'
 import { errorMessage } from '../utils'
@@ -19,14 +19,11 @@ const runtime = ref<RuntimeInfo | null>(null)
 const packs = ref<QuestionPack[]>([])
 const loading = ref(true)
 const loadError = ref('')
-const fontSize = ref<AppPreferences['font_size']>(14)
+const fontSize = ref<AppPreferences['font_size']>(16)
 const proxyMode = ref<AppPreferences['update_proxy_mode']>('system')
 const proxyUrl = ref('')
-const fingerprintEngine = ref<AppPreferences['fingerprint_engine']>('dubias')
-const tokenizerProbe = ref(false)
-const saving = ref<'font' | 'proxy' | 'fingerprint' | null>(null)
+const saving = ref<'font' | 'proxy' | null>(null)
 const fontError = ref('')
-const fingerprintError = ref('')
 const proxyError = ref('')
 const fileInput = ref<HTMLInputElement>()
 const importing = ref(false)
@@ -40,7 +37,6 @@ const repeatPassword = ref('')
 const port = ref<number | ''>('')
 const targetPack = ref<QuestionPack | null>(null)
 const fontChanged = computed(() => preferences.value?.font_size !== fontSize.value)
-const fingerprintChanged = computed(() => preferences.value?.fingerprint_engine !== fingerprintEngine.value || preferences.value?.tokenizer_probe !== tokenizerProbe.value)
 const proxyChanged = computed(() => preferences.value?.update_proxy_mode !== proxyMode.value ||
   (proxyMode.value === 'custom' && preferences.value?.update_proxy_url !== proxyUrl.value.trim()))
 const canSavePassword = computed(() => !!oldPassword.value && newPassword.value.length >= 12 && newPassword.value === repeatPassword.value)
@@ -57,8 +53,6 @@ async function load() {
     fontSize.value = saved.font_size
     proxyMode.value = saved.update_proxy_mode
     proxyUrl.value = saved.update_proxy_url
-    fingerprintEngine.value = saved.fingerprint_engine
-    tokenizerProbe.value = saved.tokenizer_probe
   } catch (error) {
     loadError.value = errorMessage(error)
   } finally {
@@ -66,12 +60,10 @@ async function load() {
   }
 }
 
-async function savePreference(field: 'font' | 'proxy' | 'fingerprint') {
+async function savePreference(field: 'font' | 'proxy') {
   if (saving.value) return
-  const error = field === 'font' ? fontError : field === 'fingerprint' ? fingerprintError : proxyError
-  const patch: Partial<AppPreferences> = field === 'font' ? { font_size: fontSize.value }
-    : field === 'fingerprint' ? { fingerprint_engine: fingerprintEngine.value, tokenizer_probe: tokenizerProbe.value }
-    : { update_proxy_mode: proxyMode.value }
+  const error = field === 'font' ? fontError : proxyError
+  const patch: Partial<AppPreferences> = field === 'font' ? { font_size: fontSize.value } : { update_proxy_mode: proxyMode.value }
   if (field === 'proxy' && proxyMode.value === 'custom') patch.update_proxy_url = proxyUrl.value.trim()
   saving.value = field
   error.value = ''
@@ -80,7 +72,7 @@ async function savePreference(field: 'font' | 'proxy' | 'fingerprint') {
     preferences.value = saved
     if (field === 'proxy') proxyUrl.value = saved.update_proxy_url
     emit('settingsSaved', saved)
-    emit('notify', field === 'font' ? '已应用界面字号。' : field === 'fingerprint' ? '已保存指纹设置，新测试开始生效。' : '已保存指纹更新网络设置。')
+    emit('notify', field === 'font' ? '已应用界面字号。' : '已保存指纹更新网络设置。')
   } catch (cause) {
     error.value = errorMessage(cause)
   } finally {
@@ -214,25 +206,10 @@ onMounted(load)
         <form class="section-body stack-form" @submit.prevent="savePreference('font')">
           <label for="settings-font">界面字号</label>
           <div class="input-action">
-            <select id="settings-font" v-model.number="fontSize" :disabled="!!saving"><option :value="14">14 px · 默认</option><option :value="16">16 px</option><option :value="18">18 px</option><option :value="20">20 px</option></select>
+            <select id="settings-font" v-model.number="fontSize" :disabled="!!saving"><option :value="14">14 px</option><option :value="16">16 px · 默认</option><option :value="18">18 px</option><option :value="20">20 px</option></select>
             <button class="button primary" :disabled="!fontChanged || !!saving"><LoaderCircle v-if="saving === 'font'" :size="16" class="spin" />应用字号</button>
           </div>
           <p v-if="fontError" class="field-error" role="alert">{{ fontError }}</p>
-        </form>
-      </section>
-      <section class="panel">
-        <div class="panel-heading"><h2><Fingerprint :size="18" />模型指纹</h2></div>
-        <form class="section-body stack-form" @submit.prevent="savePreference('fingerprint')">
-          <label for="settings-fingerprint-engine">指纹引擎</label>
-          <select id="settings-fingerprint-engine" v-model="fingerprintEngine" :disabled="!!saving">
-            <option value="dubias">Dubias · 默认，覆盖 17 个模型家族</option>
-            <option value="modeltrace">ModelTrace · 只含 GPT、Claude，库外会拒判</option>
-            <option value="both">两个都跑 · 结果并排，请求和费用翻倍</option>
-          </select>
-          <label class="check-row"><input v-model="tokenizerProbe" type="checkbox" :disabled="!!saving" />分词器探测（另发约 12 条短请求，只作参考）</label>
-          <p class="small muted">两个引擎的题目不同，不能共用同一组回答。分词器探测根据接口返回的输入 token 数判断上游分词器，并与所填模型核对；很多模型共用分词器，一致也不能证明身份。</p>
-          <div class="input-action"><button class="button primary" :disabled="!fingerprintChanged || !!saving"><LoaderCircle v-if="saving === 'fingerprint'" :size="16" class="spin" />保存指纹设置</button></div>
-          <p v-if="fingerprintError" class="field-error" role="alert">{{ fingerprintError }}</p>
         </form>
       </section>
       <section class="panel">
