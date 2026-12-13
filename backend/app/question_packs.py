@@ -42,6 +42,44 @@ def validate_value(value, depth=0):
         raise ValueError("参考答案类型不受支持")
 
 
+EDITABLE_SCORERS = {"json", "json_set", "number", "text_exact", "final_number"}
+EDITABLE_MODULES = {"ability", "coding", "vision", "compatibility"}
+
+
+def _prompt_of(case):
+    """The text of the last user message (the part a question edit replaces)."""
+    for message in reversed(case.get("messages") or []):
+        if message.get("role") != "user":
+            continue
+        content = message.get("content")
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            return next((part.get("text", "") for part in content if part.get("type") == "text"), "")
+    return ""
+
+
+def editable(case):
+    return (case.get("scorer") in EDITABLE_SCORERS and case.get("module") in EDITABLE_MODULES
+            and not case.get("tools") and not case.get("context_position") and bool(_prompt_of(case)))
+
+
+def check_expected(scorer, value):
+    validate_value(value)
+    if scorer in {"number", "final_number"}:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("这道题按数字判分，参考答案必须是数字")
+    elif scorer == "text_exact":
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("这道题按文本完全匹配判分，参考答案必须是非空文本")
+    elif scorer == "json_set":
+        if not isinstance(value, list) or not value:
+            raise ValueError("这道题按集合判分，参考答案必须是非空 JSON 数组")
+    elif value is None:
+        raise ValueError("参考答案不能为空")
+    return value
+
+
 class QuestionPacks:
     def __init__(self, storage):
         self.storage = storage
@@ -61,22 +99,33 @@ class QuestionPacks:
             raise ValueError("自定义题包不存在")
         self.storage.set_meta("question_packs", remaining)
 
-    def catalog(self):
-        catalog = load_catalog()
-        records = self.records()
-        for record in records:
-            catalog["cases"].extend(record["cases"])
-        if records:
-            catalog["version"] += "+" + "+".join(record["hash"][:8] for record in records)
-        return catalog
+    # ----- local edits of objective questions (prompt + reference answer)
+    def overrides(self):
+        return self.storage.meta("case_overrides") or {}
 
-    def public(self):
-        catalog = self.catalog()
-        allowed = {"id", "title", "module", "description", "estimated_input_tokens", "max_output_tokens", "manual", "requires_vision", "timeout_seconds"}
-        catalog["cases"] = [{k: v for k, v in case.items() if k in allowed} for case in catalog["cases"]]
-        return catalog
+    def _apply(self, case, overrides=None):
+        edit = (self.overrides() if overrides is None else overrides).get(case["id"])
+        case["editable"] = editable(case)
+        if not edit or not case["editable"]:
+            return case
+        case = copy.deepcopy(case)
+        for message in reversed(case["messages"]):
+            if message.get("role") != "user":
+                continue
+            if isinstance(message["content"], str):
+                message["content"] = edit["prompt"]
+            else:
+                for part in message["content"]:
+                    if part.get("type") == "text":
+                        part["text"] = edit["prompt"]
+                        break
+            break
+        case.update(expected=edit["expected"], edited=True, edited_at=edit["updated_at"],
+                    estimated_input_tokens=estimate_tokens(edit["prompt"]),
+                    pack_version=f"{case.get('pack_version', 'builtin')}+edit-{edit['sha'][:8]}")
+        return case
 
-    def case(self, case_id, context_size=4096):
+    def _base_case(self, case_id, context_size=4096):
         if not case_id.startswith("custom."):
             return get_case(case_id, context_size)
         for record in self.records():
@@ -84,6 +133,64 @@ class QuestionPacks:
                 if case["id"] == case_id:
                     return copy.deepcopy(case)
         raise ValueError("题包中不存在所选题目")
+
+    def editor(self, case_id):
+        try:
+            base = self._base_case(case_id)
+        except (KeyError, ValueError):
+            raise ValueError("题目不存在") from None
+        if not editable(base):
+            raise ValueError("这道题不支持编辑：只能编辑按规则自动判分的客观题（不含工具调用和长上下文题）")
+        current = self._apply(copy.deepcopy(base))
+        return {"id": case_id, "title": base["title"], "scorer": base["scorer"], "edited": bool(current.get("edited")),
+                "prompt": _prompt_of(current), "expected": current["expected"],
+                "original_prompt": _prompt_of(base), "original_expected": base["expected"]}
+
+    def save_override(self, case_id, prompt, expected):
+        info = self.editor(case_id)
+        prompt = bounded_text(prompt, 32000, "题面")
+        check_expected(info["scorer"], expected)
+        overrides = self.overrides()
+        if prompt == info["original_prompt"] and expected == info["original_expected"]:
+            overrides.pop(case_id, None)
+        else:
+            if case_id not in overrides and len(overrides) >= 200:
+                raise ValueError("最多保存 200 道修改过的题目")
+            sha = hashlib.sha256(json.dumps([prompt, expected], ensure_ascii=False).encode()).hexdigest()
+            from .storage import utcnow
+            overrides[case_id] = {"prompt": prompt, "expected": expected, "sha": sha, "updated_at": utcnow()}
+        self.storage.set_meta("case_overrides", overrides)
+        return self.editor(case_id)
+
+    def reset_override(self, case_id):
+        info = self.editor(case_id)
+        overrides = self.overrides()
+        overrides.pop(case_id, None)
+        self.storage.set_meta("case_overrides", overrides)
+        return {**info, "edited": False, "prompt": info["original_prompt"], "expected": info["original_expected"]}
+
+    def catalog(self):
+        catalog = load_catalog()
+        records = self.records()
+        for record in records:
+            catalog["cases"].extend(record["cases"])
+        if records:
+            catalog["version"] += "+" + "+".join(record["hash"][:8] for record in records)
+        overrides = self.overrides()
+        catalog["cases"] = [self._apply(case, overrides) for case in catalog["cases"]]
+        edited = sorted(v["sha"][:8] for k, v in overrides.items() if any(c["id"] == k and c.get("edited") for c in catalog["cases"]))
+        if edited:
+            catalog["version"] += "+edit-" + hashlib.sha256("".join(edited).encode()).hexdigest()[:8]
+        return catalog
+
+    def public(self):
+        catalog = self.catalog()
+        allowed = {"id", "title", "module", "description", "estimated_input_tokens", "max_output_tokens", "manual", "requires_vision", "timeout_seconds", "editable", "edited"}
+        catalog["cases"] = [{k: v for k, v in case.items() if k in allowed} for case in catalog["cases"]]
+        return catalog
+
+    def case(self, case_id, context_size=4096):
+        return self._apply(self._base_case(case_id, context_size))
 
     def import_pack(self, payload):
         fields = {"schema", "id", "name", "version", "source", "license", "cases"}

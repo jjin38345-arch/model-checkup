@@ -2,6 +2,7 @@ import asyncio
 import base64
 import copy
 import json
+import re
 import secrets
 import time
 from typing import Literal
@@ -270,6 +271,41 @@ class Runner:
             current["error"] = "任务内部处理失败，已停止；未自动重发模型请求"
             self.storage.save_run(current)
 
+    async def _effort_probe(self, result, case, base, protocol, model):
+        """单次请求的降智检测：向支持 persistent 的型号发送 reasoning effort=disabled。
+
+        正常账号应接受该值；被降级路由到不支持它的模型时，上游会以「不支持的取值」拒绝。
+        只看结构化的拒绝信息（参数值与支持列表），不读取、不回显上游原文。
+        """
+        rule = case.get("expected") or {}
+        effort, pattern = rule.get("effort", "disabled"), rule.get("models", "")
+        result["probe"] = {"effort": effort, "applies_to": pattern}
+        if protocol == "messages":
+            result.update(status="unsupported", score=None, reason="此检测只适用于 OpenAI Responses / Chat Completions 协议，未发送请求")
+            return result
+        if not pattern or not re.search(pattern, model, re.IGNORECASE):
+            result.update(status="unsupported", score=None,
+                          reason=f"此检测只对 {rule.get('label', pattern)} 有意义：其他型号本来就可能不支持 {effort}，会被误判，所以未发送请求")
+            return result
+        try:
+            response = await self._request(result["attempts"], "test", **base, messages=copy.deepcopy(case["messages"]), reasoning_effort=effort)
+        except GatewayError as error:
+            result["metrics"] = self._sum_metrics(result["attempts"])
+            facts = error.diagnostic or {}
+            if facts.get("rejected_value") == effort:
+                supported = "、".join(facts.get("supported_values") or []) or "未列出"
+                result["probe"].update(facts)
+                result.update(status="failed", score=0,
+                              reason=f"疑似降智：上游拒绝了 effort={effort}（支持的取值：{supported}）。按此方法，正常的 {rule.get('label', model)} 应接受该值，说明请求可能被路由到了其他模型")
+            else:
+                result.update(status="error", score=None, reason=f"{error}本次无法据此判断是否降智，可稍后重试")
+            return result
+        result["answer"] = response["text"]
+        result["metrics"] = self._sum_metrics(result["attempts"])
+        result.update(status="passed", score=100,
+                      reason=f"接口接受了 effort={effort}，未见降智迹象。注意：中转站若丢弃该参数也会显示通过")
+        return result
+
     async def _probe_tokenizer(self, attempts, base, protocol, model):
         """Short requests whose input-token counts identify the upstream tokenizer (reference only)."""
         async def ask(prompt, label):
@@ -307,7 +343,7 @@ class Runner:
     async def _case(self, model, case, config, profile, key, judge_profile, judge_key, snapshot):
         result = {"id": secrets.token_hex(12), "model": model, "case_id": case["id"], "title": case["title"], "module": case["module"], "status": "error", "score": None, "max_score": 100, "answer": "", "reason": "", "metrics": {}, "attempts": [], "reviews": []}
         cap = self.output_cap(case, config)
-        result["case_snapshot"] = {k: case[k] for k in ("messages", "expected", "scorer", "pack_version", "source", "license", "asset_sha256", "token_estimation") if k in case}
+        result["case_snapshot"] = {k: case[k] for k in ("messages", "expected", "scorer", "pack_version", "source", "license", "asset_sha256", "token_estimation", "edited", "edited_at") if k in case}
         result["output_limit"] = cap
         base = {"gateway": self.gateway or Gateway(profile["base_url"]), "key": key, "model": model, "protocol": profile["protocol"], "max_tokens": cap}
         if case.get("timeout_seconds"):
@@ -333,6 +369,8 @@ class Runner:
                 result["metrics"] = self._sum_metrics(result["attempts"])
                 return result
 
+            if case.get("scorer") == "effort_probe":
+                return await self._effort_probe(result, case, base, profile["protocol"], model)
             messages = copy.deepcopy(case["messages"])
             response = await self._request(result["attempts"], "test", **base, messages=messages, tools=case.get("tools"), json_mode=case.get("json_mode", False))
             tool_trace = []

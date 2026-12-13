@@ -31,6 +31,7 @@ DESCRIPTIONS = {
     "compatibility.roles": "检验模型是否优先遵守系统指令。",
     "compatibility.json": "检查接口能否返回指定字段和类型的 JSON。",
     "compatibility.tools": "验证发起工具调用、回传结果及最终回答的闭环。",
+    "compatibility.degrade": "向 gpt-6.3-astra 发一次 persistent（effort=disabled）请求，被拒绝即疑似降智；只适用于该型号。",
     "speed.stream": "记录首文本延迟、完整响应耗时及可用的 token 吞吐。",
     "svg.pelican": "用 HTML + SVG 做鹈鹕骑自行车的 2D 动画，在隔离沙箱中播放。",
     "svg.qinshihuang": "多角色复杂场景绘图，画中还要算出糖果题答案 21。",
@@ -127,6 +128,9 @@ def build():
         case("compatibility.json", "compatibility", "显式 JSON mode", "Return a JSON object with exactly two fields: ok (boolean true) and count (integer 3). No Markdown.", {"ok": True, "count": 3}, json_mode=True),
         case("compatibility.tools", "compatibility", "显式工具闭环", "必须调用 calculate_total：prices=[2.5,4], quantities=[2,3], discount_percent=0。收到工具结果后只输出其JSON对象。不得自行替代工具计算。", {"total": 17}, tools=[TOOL], requires_tools=True,
              requires_tool_execution=True),
+        case("compatibility.degrade", "compatibility", "GPT 降智检测", "Reply with OK.", {"effort": "disabled", "models": r"gpt-6\.3-astra", "label": "gpt-6.3-astra"},
+             "effort_probe", max_output_tokens=64, source="检测思路来自 X 用户 @awe0_io 公开分享的「6.3A+persistent」方法",
+             license="题面为本项目原创的一句话；方法为公开思路引用"),
         case("speed.stream", "speed", "首事件与首文本测速", "Write the integers 1 through 200 in ascending order, separated by a single space. Do not add a heading or explanation.", None, "speed", max_output_tokens=1024),
     ]
     core.extend([

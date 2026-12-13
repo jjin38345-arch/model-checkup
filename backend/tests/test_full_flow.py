@@ -18,7 +18,7 @@ def test_every_module_judge_export_and_unsupported(tmp_path):
         assert '"done"' in client.get(f"/api/runs/{rid}/events").text
         report = client.get(f"/api/runs/{rid}").json()
         assert report["status"] == "completed"
-        assert report["completed"] == report["total"] == 27
+        assert report["completed"] == report["total"] == 28
         assert len({r["module"] for r in report["results"]}) == 8
         assert not any(r["status"] in {"error", "failed"} for r in report["results"])
         assert len([r for r in report["results"] if r.get("judge", {}).get("score") == 75]) == 3

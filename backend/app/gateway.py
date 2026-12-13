@@ -42,8 +42,10 @@ class GatewayError(Exception):
     """Only locally authored messages are exposed, never reflected upstream text."""
 
     def __init__(self, kind: str, message: str | None = None, retryable: bool = False,
-                 partial: bool = False, metrics: dict | None = None):
+                 partial: bool = False, metrics: dict | None = None, diagnostic: dict | None = None):
         self.kind = kind if kind in _KINDS else "upstream"
+        # Allowlisted tokens extracted by _diagnose(); never upstream prose.
+        self.diagnostic = dict(diagnostic) if isinstance(diagnostic, dict) else None
         # Deliberately do not trust even caller-supplied messages as safe diagnostics.
         self.message = _SAFE_MESSAGES[self.kind]
         self.retryable = bool(retryable)
@@ -89,7 +91,38 @@ def _error_kind(status: int, data: Any) -> str:
 
 def _raise_remote(status: int, data: Any) -> None:
     kind = _error_kind(status, data)
-    raise GatewayError(kind, retryable=kind == "rate_limit" or (kind == "upstream" and status >= 500))
+    raise GatewayError(kind, retryable=kind == "rate_limit" or (kind == "upstream" and status >= 500),
+                       diagnostic=_diagnose(status, data))
+
+_EFFORT_RE = re.compile(r"[a-z][a-z_]{0,15}\Z")
+
+
+def _diagnose(status: int, data: Any) -> dict | None:
+    """Structured facts about an "unsupported parameter value" rejection (e.g. reasoning.effort).
+
+    Only allowlisted short tokens are kept -- never the upstream text itself -- so the
+    "no reflected upstream text" rule still holds. Returns None for any other error.
+    """
+    error = data.get("error", data) if isinstance(data, dict) else None
+    if not isinstance(error, dict):
+        return None
+    message = error.get("message")
+    if not isinstance(message, str) or len(message) > 4000:
+        return None
+    q = "['\"\u2018\u2019\u201c\u201d]"  # straight or curly quotes
+    found = re.search(r"unsupported value:?\s*" + q + r"([a-z][a-z_]{0,15})" + q, message, re.IGNORECASE) \
+        or re.search(q + r"([a-z][a-z_]{0,15})" + q + r"\s+is not supported", message, re.IGNORECASE)
+    if not found:
+        return None
+    supported = []
+    tail = re.search(r"supported values are:?(.{0,400})", message, re.IGNORECASE | re.DOTALL)
+    if tail:
+        supported = [v.lower() for v in re.findall(q + r"([a-z][a-z_]{0,15})" + q, tail.group(1), re.IGNORECASE)][:16]
+    param = error.get("param")
+    return {"http_status": status if type(status) is int else None,
+            "param": param if isinstance(param, str) and re.fullmatch(r"[a-z_.]{1,40}", param) else None,
+            "rejected_value": found.group(1).lower(), "supported_values": supported}
+
 
 
 def _validate_png(url: Any) -> str:
@@ -153,9 +186,15 @@ def _tool_calls(message: dict) -> list[dict]:
 
 
 def _build_payload(model: str, protocol: str, messages: list[dict], max_tokens: int,
-                   tools: list | None, json_mode: bool) -> dict:
+                   tools: list | None, json_mode: bool, reasoning_effort: str | None = None) -> dict:
     if protocol not in {"chat", "responses", "messages"}:
         raise GatewayError("unsupported")
+    if reasoning_effort is not None:
+        # Only the OpenAI protocols carry a reasoning-effort string; never fake it for Messages.
+        if protocol == "messages":
+            raise GatewayError("unsupported")
+        if not isinstance(reasoning_effort, str) or not _EFFORT_RE.match(reasoning_effort):
+            raise GatewayError("invalid_response")
     # max_tokens=None omits the output limit (tokenizer probes, like upstream Dubias); Messages always needs one.
     if not isinstance(model, str) or not model or len(model) > 512 or (max_tokens is None and protocol == "messages") \
             or (max_tokens is not None and (type(max_tokens) is not int or not 1 <= max_tokens <= 32768)):
@@ -223,6 +262,11 @@ def _build_payload(model: str, protocol: str, messages: list[dict], max_tokens: 
                     "name": c["name"], "arguments": c["arguments"] if isinstance(c["arguments"], str) else json.dumps(c["arguments"])
                 }} for c in calls]
             converted.append(item)
+    if reasoning_effort is not None:
+        if protocol == "responses":
+            payload["reasoning"] = {"effort": reasoning_effort}
+        else:
+            payload["reasoning_effort"] = reasoning_effort
     if protocol == "responses":
         payload.update(input=converted)
         if max_tokens is not None:
@@ -517,7 +561,7 @@ class Gateway:
 
     async def generate(self, key: str, model: str, protocol: str, messages: list[dict],
                        max_tokens: int | None = 1024, tools: list | None = None, json_mode: bool = False,
-                       timeout: float | None = None) -> dict:
+                       timeout: float | None = None, reasoning_effort: str | None = None) -> dict:
         """``timeout``: whole-request limit in seconds for slow artwork questions (default TOTAL_TIMEOUT).
         A long limit also allows long silent gaps, since reasoning models may stream nothing while thinking."""
         state = _StreamState(time.perf_counter())
@@ -525,7 +569,7 @@ class Gateway:
             if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 1 <= timeout <= MAX_TIMEOUT):
                 raise GatewayError("invalid_response")
             total = TOTAL_TIMEOUT if timeout is None else float(timeout)
-            payload = _build_payload(model, protocol, messages, max_tokens, tools, json_mode)
+            payload = _build_payload(model, protocol, messages, max_tokens, tools, json_mode, reasoning_effort)
             path = {"chat": "/v1/chat/completions", "responses": "/v1/responses", "messages": "/v1/messages"}[protocol]
             client = self._client() if timeout is None else self._client(read=total)
             async with asyncio.timeout(total), client:

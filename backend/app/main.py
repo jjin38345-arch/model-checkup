@@ -6,7 +6,7 @@ import re
 import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -79,6 +79,11 @@ class ProfileUpdateBody(ProfileBody):
 class ReviewBody(BaseModel):
     score: float = Field(ge=0, le=100, allow_inf_nan=False)
     note: str = Field(default="", max_length=2000)
+
+
+class CaseEditBody(BaseModel):
+    prompt: str = Field(min_length=1, max_length=32000)
+    expected: Any = None
 
 
 class UpdateBody(BaseModel):
@@ -221,7 +226,7 @@ def create_app(settings: Settings | None = None, gateway=None):
 
     @app.get("/api/status")
     async def status(request: Request):
-        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.3.1"}
+        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.3.2"}
 
     @app.post("/api/vault/setup")
     async def setup(body: PasswordBody):
@@ -363,6 +368,21 @@ def create_app(settings: Settings | None = None, gateway=None):
     @app.post("/api/packs/import")
     async def import_pack(body: dict, current=Depends(session)):
         return packs.import_pack(body)
+
+    @app.get("/api/cases/{case_id}/edit")
+    async def case_editor(case_id: str, current=Depends(session)):
+        return packs.editor(case_id)
+
+    @app.put("/api/cases/{case_id}/edit")
+    async def save_case_edit(case_id: str, body: CaseEditBody, current=Depends(session)):
+        # 测试运行中逐题读取题目，改题会让同一份报告混用新旧题面，所以要求空闲。
+        require_idle()
+        return packs.save_override(case_id, body.prompt, body.expected)
+
+    @app.delete("/api/cases/{case_id}/edit")
+    async def reset_case_edit(case_id: str, current=Depends(session)):
+        require_idle()
+        return packs.reset_override(case_id)
 
     @app.post("/api/runs/preview")
     async def preview(body: RunConfig, current=Depends(session)):

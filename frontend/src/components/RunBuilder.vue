@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ArrowRight, Check, ChevronDown, CircleHelp, FlaskConical, Gauge, Info, KeyRound, Layers3, LoaderCircle, Plus, Search, ShieldCheck, Sparkles, Wallet } from 'lucide-vue-next'
+import { ArrowRight, Check, ChevronDown, CircleHelp, FlaskConical, Gauge, Info, KeyRound, Layers3, LoaderCircle, PencilLine, Plus, Search, ShieldCheck, Sparkles, Wallet } from 'lucide-vue-next'
 import type { Catalog, Model, Preview, Profile, RunConfig } from '../types'
 import { api } from '../api'
 import { errorMessage, number } from '../utils'
+import CaseEditor from './CaseEditor.vue'
 import ModalDialog from './ModalDialog.vue'
 const props = defineProps<{ profiles: Profile[]; catalog: Catalog | null; loading: boolean }>()
-const emit = defineEmits<{ manageKeys: []; started: [id: string]; retry: [] }>()
+const emit = defineEmits<{ manageKeys: []; started: [id: string]; retry: []; catalogChanged: []; notify: [message: string] }>()
+const editingCase = ref('')
+function caseSaved(message: string) { emit('notify', message); emit('catalogChanged') }
 const profileId = ref('')
 const models = ref<Model[]>([])
 const selectedModels = ref<string[]>([])
@@ -37,6 +40,7 @@ const commonDefinitions = [
   { id: 'svg.qinshihuang', name: '秦始皇' },
   { id: 'fingerprint.modeltrace', name: '模型指纹' },
   { id: 'ability.candy', name: '经典糖果' },
+  { id: 'compatibility.degrade', name: 'GPT 降智检测' },
 ]
 const commonIds = new Set(commonDefinitions.map(item => item.id))
 const commonCases = computed(() => commonDefinitions.flatMap(item => {
@@ -116,11 +120,11 @@ async function start() {
   <section class="view">
     <header class="page-heading"><div><h1>新建测试</h1><p>选择测试和模型，确认调用规模后开始。</p></div></header>
     <section v-if="catalog && commonCases.length" class="panel common-tests" aria-labelledby="common-tests-title">
-      <div class="panel-heading"><h2 id="common-tests-title">常用测试</h2><div class="button-row"><button class="text-button" @click="caseIds = commonCases.map(test => test.id)">仅选常用四项</button><button class="text-button muted" :disabled="!caseIds.length" @click="caseIds = []">清空</button></div></div>
+      <div class="panel-heading"><h2 id="common-tests-title">常用测试</h2><div class="button-row"><button class="text-button" @click="caseIds = commonCases.map(test => test.id)">仅选常用项</button><button class="text-button muted" :disabled="!caseIds.length" @click="caseIds = []">清空</button></div></div>
       <div class="common-grid">
         <label v-for="test in commonCases" :key="test.id" class="common-test case-option" :class="{ selected: caseIds.includes(test.id) }">
           <input v-model="caseIds" type="checkbox" :value="test.id" />
-          <span><span class="common-title">{{ test.displayName }}</span><span v-if="test.description && test.description !== test.displayName && test.description !== test.title" class="case-description">{{ test.description }}</span><span v-if="test.manual || test.requires_vision || test.timeout_seconds" class="common-tags"><span v-if="test.manual" class="micro-tag">人工评审</span><span v-if="test.requires_vision" class="micro-tag">需要视觉</span><span v-if="test.timeout_seconds" class="micro-tag" :title="`生成很慢，单次请求最长等待 ${Math.round(test.timeout_seconds / 60)} 分钟`">最长等 {{ Math.round(test.timeout_seconds / 60) }} 分钟</span></span></span>
+          <span><span class="common-title">{{ test.displayName }}</span><span v-if="test.description && test.description !== test.displayName && test.description !== test.title" class="case-description">{{ test.description }}</span><span v-if="test.manual || test.requires_vision || test.timeout_seconds || test.editable" class="common-tags"><span v-if="test.edited" class="micro-tag edited-tag">已修改</span><button v-if="test.editable" type="button" class="micro-tag edit-tag" @click.prevent.stop="editingCase = test.id"><PencilLine :size="11" />编辑题目</button><span v-if="test.manual" class="micro-tag">人工评审</span><span v-if="test.requires_vision" class="micro-tag">需要视觉</span><span v-if="test.timeout_seconds" class="micro-tag" :title="`生成很慢，单次请求最长等待 ${Math.round(test.timeout_seconds / 60)} 分钟`">最长等 {{ Math.round(test.timeout_seconds / 60) }} 分钟</span></span></span>
         </label>
       </div>
     </section>
@@ -151,7 +155,7 @@ async function start() {
             <div v-else-if="!catalog" class="inline-empty"><Info :size="22" /><div><strong>测试目录暂不可用</strong><p>请确认本地服务已启动。</p></div><button class="button" @click="emit('retry')">重新加载</button></div>
             <template v-else>
               <div class="selection-actions catalog-actions"><span>{{ otherModules.length }} 个分类 · {{ otherModules.reduce((total, module) => total + moduleCases(module.id).length, 0) }} 项</span><button class="text-button muted push-right" :disabled="!caseIds.length" @click="caseIds = []">清空选择</button></div>
-              <div class="module-grid"><details v-for="module in otherModules" :key="module.id" class="module-card"><summary><input type="checkbox" :aria-label="`选择其他测试中的${module.name}全部项目`" :checked="moduleSelected(module.id) === moduleCases(module.id).length" :indeterminate="moduleSelected(module.id) > 0 && moduleSelected(module.id) < moduleCases(module.id).length" @click.stop @change="toggleModule(module.id)" /><span>{{ module.name }}</span><span class="module-count">{{ moduleSelected(module.id) }}/{{ moduleCases(module.id).length }}</span><ChevronDown :size="14" /></summary><p v-if="module.description !== module.name" class="module-description">{{ module.description }}</p><div class="case-list"><label v-for="test in moduleCases(module.id)" :key="test.id" class="case-option"><input v-model="caseIds" type="checkbox" :value="test.id" /><span><span class="case-title">{{ test.title }}<span v-if="test.manual" class="micro-tag">人工</span><span v-if="test.requires_vision" class="micro-tag">视觉</span></span><span v-if="test.description && test.description !== test.title" class="case-description">{{ test.description }}</span></span></label></div></details></div>
+              <div class="module-grid"><details v-for="module in otherModules" :key="module.id" class="module-card"><summary><input type="checkbox" :aria-label="`选择其他测试中的${module.name}全部项目`" :checked="moduleSelected(module.id) === moduleCases(module.id).length" :indeterminate="moduleSelected(module.id) > 0 && moduleSelected(module.id) < moduleCases(module.id).length" @click.stop @change="toggleModule(module.id)" /><span>{{ module.name }}</span><span class="module-count">{{ moduleSelected(module.id) }}/{{ moduleCases(module.id).length }}</span><ChevronDown :size="14" /></summary><p v-if="module.description !== module.name" class="module-description">{{ module.description }}</p><div class="case-list"><label v-for="test in moduleCases(module.id)" :key="test.id" class="case-option"><input v-model="caseIds" type="checkbox" :value="test.id" /><span><span class="case-title">{{ test.title }}<span v-if="test.manual" class="micro-tag">人工</span><span v-if="test.requires_vision" class="micro-tag">视觉</span><span v-if="test.edited" class="micro-tag edited-tag">已修改</span><button v-if="test.editable" type="button" class="micro-tag edit-tag" :aria-label="`编辑题目：${test.title}`" @click.prevent.stop="editingCase = test.id"><PencilLine :size="11" />编辑</button></span><span v-if="test.description && test.description !== test.title" class="case-description">{{ test.description }}</span></span></label></div></details></div>
               <p v-if="!otherModules.length" class="small muted">暂无其他测试。</p>
               <p class="field-hint footnote"><CircleHelp :size="14" />N/A 表示接口或模型不支持该项测试。</p>
             </template>
@@ -180,10 +184,14 @@ async function start() {
       <div v-if="error" class="alert error" role="alert">{{ error }}</div>
       <template #footer><button class="button" :disabled="starting" @click="preview = null; pending = null; error = ''">返回调整</button><button class="button primary" :disabled="!confirmed || starting" @click="start"><LoaderCircle v-if="starting" :size="16" class="spin" /><FlaskConical v-else :size="16" />{{ starting ? '正在创建…' : '确认开始测试' }}</button></template>
     </ModalDialog>
+    <CaseEditor v-if="editingCase" :case-id="editingCase" @close="editingCase = ''" @saved="caseSaved" />
   </section>
 </template>
 
 <style scoped>
+.edit-tag { display: inline-flex; align-items: center; gap: 3px; border: 1px solid var(--primary); color: var(--primary-text); background: transparent; cursor: pointer; font-family: inherit; }
+.edit-tag:hover { background: var(--primary-soft); }
+.edited-tag { border-color: var(--warning); color: var(--warning); }
 .common-tests { margin-bottom: 20px; }
 .common-tests .panel-heading { flex-wrap: wrap; }
 .common-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 16px 20px 20px; }

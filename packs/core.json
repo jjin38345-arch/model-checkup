@@ -257,6 +257,30 @@
       "estimated_input_tokens": 50
     },
     {
+      "id": "compatibility.degrade",
+      "module": "compatibility",
+      "title": "GPT 降智检测",
+      "description": "向 gpt-6.3-astra 发一次 persistent（effort=disabled）请求，被拒绝即疑似降智；只适用于该型号。",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with OK."
+        }
+      ],
+      "expected": {
+        "effort": "disabled",
+        "models": "gpt-6\\.3-astra",
+        "label": "gpt-6.3-astra"
+      },
+      "scorer": "effort_probe",
+      "max_output_tokens": 64,
+      "manual": false,
+      "requires_vision": false,
+      "source": "检测思路来自 X 用户 @awe0_io 公开分享的「6.3A+persistent」方法",
+      "license": "题面为本项目原创的一句话；方法为公开思路引用",
+      "estimated_input_tokens": 12
+    },
+    {
       "id": "speed.stream",
       "module": "speed",
       "title": "首事件与首文本测速",

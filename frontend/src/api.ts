@@ -1,4 +1,4 @@
-import type { AppPreferences, AppStatus, Catalog, DubiasCheck, FingerprintStatus, Model, Preview, Profile, QuestionPack, RunConfig, RunDetail, RunSummary, RuntimeInfo, UpdateCheck } from './types'
+import type { AppPreferences, AppStatus, CaseEdit, Catalog, DubiasCheck, FingerprintStatus, Model, Preview, Profile, QuestionPack, RunConfig, RunDetail, RunSummary, RuntimeInfo, UpdateCheck } from './types'
 
 let csrf = ''
 export function clearSession() { csrf = '' }
@@ -75,6 +75,9 @@ export const api = {
   activateFingerprint: (version: string) => request<FingerprintStatus>('/fingerprints/activate', 'POST', { version }),
   deleteFingerprint: (version: string) => request<FingerprintStatus>(`/fingerprints/${segment(version)}`, 'DELETE'),
   importFingerprints: (body: Record<string, unknown>) => request<FingerprintStatus>('/fingerprints/import', 'POST', body),
+  caseEditor: (id: string) => request<CaseEdit>(`/cases/${segment(id)}/edit`),
+  saveCaseEdit: (id: string, body: { prompt: string; expected: unknown }) => request<CaseEdit>(`/cases/${segment(id)}/edit`, 'PUT', body),
+  resetCaseEdit: (id: string) => request<CaseEdit>(`/cases/${segment(id)}/edit`, 'DELETE'),
   dubias: () => request<FingerprintStatus>('/fingerprints/dubias'),
   checkDubias: () => request<DubiasCheck>('/fingerprints/dubias/check', 'POST', {}, false, 100000),
   updateDubias: () => request<FingerprintStatus>('/fingerprints/dubias/update', 'POST', {}, false, 300000),
