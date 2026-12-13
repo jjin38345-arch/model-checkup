@@ -299,7 +299,7 @@ def final_number(text: str):
     """从带推导过程的回答里取最终答案数字。
 
     先去掉 LaTeX 包装（行内/行间公式符号、$、text{}）和 Markdown 加粗，并忽略「如果/假设……」开头的假设段落；
-    然后依次尝试：boxed{} → 「答案是/为 N」→ 「最少/至少…N 个/颗」总数结论（跳过带形状口味的中间量）
+    然后依次尝试：最后一行「答案：N」（题目要求的格式）→ boxed{} → 「答案是/为 N」→ 「最少/至少…N 个/颗」总数结论（跳过带形状口味的中间量）
     → 结尾一行的最后一个数字。结论句出现在第一段（先给结论再推导）时以第一段为准。
     """
     text = unicodedata.normalize("NFKC", text).replace(",", "")
@@ -309,6 +309,11 @@ def final_number(text: str):
     whole = plain.strip()
     if _NUM_RE.fullmatch(whole):
         return Decimal(whole)
+    lines = [l for l in whole.splitlines() if l.strip()]
+    if lines:
+        last = re.match(r"\s*(?:最终)?答案\s*[:：]\s*(" + NUMBER + r")", lines[-1])
+        if last:
+            return Decimal(last.group(1))
     found = re.findall(r"\\boxed\{\s*(" + NUMBER + ")", plain)
     if found:
         return Decimal(found[-1])

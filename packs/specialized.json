@@ -1,5 +1,5 @@
 {
-  "version": "1.2.0",
+  "version": "1.2.1",
   "source": "Original tasks and Pillow drawings authored for this local model testbench; no third-party question bank or image.",
   "license": "CC0-1.0",
   "generator": "build_packs.py",

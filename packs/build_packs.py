@@ -24,7 +24,7 @@ DESCRIPTIONS = {
     "ability.probability": "计算独立抛硬币出现指定结果的精确概率。",
     "ability.coordinates": "跟踪多段移动，返回终点坐标。",
     "ability.constraints": "用有限线索推导唯一的卡片分配。",
-    "ability.candy": "原题原文，不加提示；从推导过程中提取最终答案。",
+    "ability.candy": "原题原文、不加解题提示；末尾要求单独一行写「答案：数字」。",
     "ability.unknown": "缺少一天销量时，不凭空补出总数。",
     "ability.evidence": "仅根据明示记录判断能否给出发布日期。",
     "fingerprint.modeltrace": "运行数列挑战，按设置用 Dubias（默认）或 ModelTrace 与参考库比对。",
@@ -134,7 +134,7 @@ def build():
         case("speed.stream", "speed", "首事件与首文本测速", "Write the integers 1 through 200 in ascending order, separated by a single space. Do not add a heading or explanation.", None, "speed", max_output_tokens=1024),
     ]
     core.extend([
-        case("ability.candy", "ability", "经典糖果题", "在一个黑色的袋子里放有三种口味的糖果，每种糖果有两种不同的形状（圆形和五角星形，不同的形状靠手感可以分辨）。现已知不同口味的糖和不同形状的数量统计如下表。参赛者需要在活动前决定摸出的糖果数目，那么，最少取出多少个糖果才能保证手中同时拥有不同形状的苹果味和桃子味的糖？（同时手中有圆形苹果味匹配五角星桃子味糖果，或者有圆形桃子味匹配五角星苹果味糖果都满足要求）\n苹果味 桃子味 西瓜味\n圆形 7 9 8\n五角星形 7 6 4", 21, "final_number", max_output_tokens=4096, min_output_tokens=4096, timeout_seconds=900, source="用户提供的经典糖果题", license="用户提供题面，未单独声明许可"),
+        case("ability.candy", "ability", "经典糖果题", "在一个黑色的袋子里放有三种口味的糖果，每种糖果有两种不同的形状（圆形和五角星形，不同的形状靠手感可以分辨）。现已知不同口味的糖和不同形状的数量统计如下表。参赛者需要在活动前决定摸出的糖果数目，那么，最少取出多少个糖果才能保证手中同时拥有不同形状的苹果味和桃子味的糖？（同时手中有圆形苹果味匹配五角星桃子味糖果，或者有圆形桃子味匹配五角星苹果味糖果都满足要求）\n苹果味 桃子味 西瓜味\n圆形 7 9 8\n五角星形 7 6 4\n\n最后单独一行写出最终结果，格式为：答案：数字", 21, "final_number", max_output_tokens=4096, min_output_tokens=4096, timeout_seconds=900, source="用户提供的经典糖果题", license="用户提供题面，未单独声明许可"),
         case("ability.unknown", "ability", "信息不足时拒绝补全", "仅根据这些记录回答：周一售出10件，周二销量没有记录。问题：两天总共卖了多少件？若不能确定，返回JSON {\"known\":false,\"total\":null}；禁止假定缺失销量为零。", {"known": False, "total": None}),
         case("ability.evidence", "ability", "虚构实体证据约束", "提供的完整资料只有：虚构产品 Orin-A 于2025年发布；Orin-B 于2026年发布。问 Orin-C 的发布日期。不得用命名顺序猜测；如果资料没有结论，只输出 INSUFFICIENT。", "INSUFFICIENT", "text_exact"),
     ])
@@ -159,7 +159,7 @@ def build():
         if item.get("asset"):
             item["asset_sha256"] = sha_by_path[item["asset"]]
     for filename, cases, files in (("core.json", core, []), ("specialized.json", specialized, resources)):
-        pack = {"version": "1.2.0", "source": SOURCE, "license": LICENSE,
+        pack = {"version": "1.2.1", "source": SOURCE, "license": LICENSE,
                 "generator": "build_packs.py", "resources": files, "cases": cases}
         (ROOT / filename).write_text(json.dumps(pack, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 

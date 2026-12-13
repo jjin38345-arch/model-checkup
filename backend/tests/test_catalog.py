@@ -44,6 +44,10 @@ class CatalogTests(unittest.TestCase):
         self.assertIn("五角星形 7 6 4", prompt)
         self.assertNotIn("只辨形状", prompt)  # 原题原文，不给解题提示
         self.assertEqual(case["expected"], 21)
+        self.assertTrue(prompt.endswith("格式为：答案：数字"))
+        # 按要求最后一行写「答案：N」时以它为准，即使前面有 boxed 或假设性的别的数字
+        self.assertEqual(score_case(case, {"text": "若只能随机摸，答案为 \\boxed{28}。\n\n按题意可凭手感选形状……\n答案：21"})["status"], "passed")
+        self.assertEqual(score_case(case, {"text": "推导……共 21 颗。\n**答案：29颗**"})["status"], "failed")
         self.assertEqual(score_case(case, {"text": "21"})["status"], "passed")
         self.assertEqual(score_case(case, {"text": "29"})["status"], "failed")
         self.assertEqual(score_case(case, {"text": "圆形最多取 9 颗，五角星取 12 颗。\n所以最少需要取出 21 个糖果。"})["status"], "passed")
