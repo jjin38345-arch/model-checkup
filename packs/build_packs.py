@@ -128,7 +128,7 @@ def build():
         case("compatibility.json", "compatibility", "显式 JSON mode", "Return a JSON object with exactly two fields: ok (boolean true) and count (integer 3). No Markdown.", {"ok": True, "count": 3}, json_mode=True),
         case("compatibility.tools", "compatibility", "显式工具闭环", "必须调用 calculate_total：prices=[2.5,4], quantities=[2,3], discount_percent=0。收到工具结果后只输出其JSON对象。不得自行替代工具计算。", {"total": 17}, tools=[TOOL], requires_tools=True,
              requires_tool_execution=True),
-        case("compatibility.degrade", "compatibility", "GPT 降智检测", "Reply with OK.", {"effort": "disabled", "models": r"gpt-6\.3-astra", "label": "gpt-6.3-astra"},
+        case("compatibility.degrade", "compatibility", "gpt-6.3-astra专用检测", "Reply with OK.", {"effort": "disabled", "models": r"gpt-6\.3-astra", "label": "gpt-6.3-astra"},
              "effort_probe", max_output_tokens=64, source="检测思路来自 X 用户 @awe0_io 公开分享的「6.3A+persistent」方法",
              license="题面为本项目原创的一句话；方法为公开思路引用"),
         case("speed.stream", "speed", "首事件与首文本测速", "Write the integers 1 through 200 in ascending order, separated by a single space. Do not add a heading or explanation.", None, "speed", max_output_tokens=1024),

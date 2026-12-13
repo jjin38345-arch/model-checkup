@@ -84,6 +84,7 @@ class ReviewBody(BaseModel):
 class CaseEditBody(BaseModel):
     prompt: str = Field(min_length=1, max_length=32000)
     expected: Any = None
+    title: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 class UpdateBody(BaseModel):
@@ -226,7 +227,7 @@ def create_app(settings: Settings | None = None, gateway=None):
 
     @app.get("/api/status")
     async def status(request: Request):
-        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.3.2"}
+        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.3.3"}
 
     @app.post("/api/vault/setup")
     async def setup(body: PasswordBody):
@@ -377,7 +378,7 @@ def create_app(settings: Settings | None = None, gateway=None):
     async def save_case_edit(case_id: str, body: CaseEditBody, current=Depends(session)):
         # 测试运行中逐题读取题目，改题会让同一份报告混用新旧题面，所以要求空闲。
         require_idle()
-        return packs.save_override(case_id, body.prompt, body.expected)
+        return packs.save_override(case_id, body.prompt, body.expected, body.title)
 
     @app.delete("/api/cases/{case_id}/edit")
     async def reset_case_edit(case_id: str, current=Depends(session)):

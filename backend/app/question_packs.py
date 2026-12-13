@@ -42,7 +42,9 @@ def validate_value(value, depth=0):
         raise ValueError("参考答案类型不受支持")
 
 
-EDITABLE_SCORERS = {"json", "json_set", "number", "text_exact", "final_number"}
+EDITABLE_SCORERS = {"json", "json_set", "number", "text_exact", "final_number", "effort_probe"}
+_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}\Z")
+_EFFORT_VALUE_RE = re.compile(r"[a-z][a-z_]{0,15}\Z")
 EDITABLE_MODULES = {"ability", "coding", "vision", "compatibility"}
 
 
@@ -75,6 +77,16 @@ def check_expected(scorer, value):
     elif scorer == "json_set":
         if not isinstance(value, list) or not value:
             raise ValueError("这道题按集合判分，参考答案必须是非空 JSON 数组")
+    elif scorer == "effort_probe":
+        # 专用检测：只改「适用型号」和「发送的思考强度值」，匹配规则由型号名生成，不接受任意正则
+        if not isinstance(value, dict):
+            raise ValueError("检测参数格式不正确")
+        label, effort = str(value.get("label", "")).strip(), str(value.get("effort", "")).strip()
+        if not _MODEL_RE.match(label):
+            raise ValueError("适用型号只能包含字母、数字和 . _ : / -，最长 100 个字符")
+        if not _EFFORT_VALUE_RE.match(effort):
+            raise ValueError("思考强度值只能是小写字母和下划线，最长 16 个字符，例如 disabled")
+        return {"effort": effort, "models": "^(?:.*/)?" + re.escape(label) + "$", "label": label}
     elif value is None:
         raise ValueError("参考答案不能为空")
     return value
@@ -120,6 +132,11 @@ class QuestionPacks:
                         part["text"] = edit["prompt"]
                         break
             break
+        if edit.get("title"):
+            case["title"], case["title_edited"] = edit["title"], True
+        if case.get("scorer") == "effort_probe":
+            rule = edit["expected"]
+            case["description"] = f"向 {rule['label']} 发一次 effort={rule['effort']} 请求，被拒绝即疑似降智；只适用于该型号。"
         case.update(expected=edit["expected"], edited=True, edited_at=edit["updated_at"],
                     estimated_input_tokens=estimate_tokens(edit["prompt"]),
                     pack_version=f"{case.get('pack_version', 'builtin')}+edit-{edit['sha'][:8]}")
@@ -142,23 +159,29 @@ class QuestionPacks:
         if not editable(base):
             raise ValueError("这道题不支持编辑：只能编辑按规则自动判分的客观题（不含工具调用和长上下文题）")
         current = self._apply(copy.deepcopy(base))
-        return {"id": case_id, "title": base["title"], "scorer": base["scorer"], "edited": bool(current.get("edited")),
-                "prompt": _prompt_of(current), "expected": current["expected"],
+        return {"id": case_id, "title": current["title"], "scorer": base["scorer"], "edited": bool(current.get("edited")),
+                "prompt": _prompt_of(current), "expected": current["expected"], "original_title": base["title"],
                 "original_prompt": _prompt_of(base), "original_expected": base["expected"]}
 
-    def save_override(self, case_id, prompt, expected):
+    def save_override(self, case_id, prompt, expected, title=None):
         info = self.editor(case_id)
         prompt = bounded_text(prompt, 32000, "题面")
-        check_expected(info["scorer"], expected)
+        title = bounded_text(title, 100, "标题") if title is not None else info["original_title"]
+        expected = check_expected(info["scorer"], expected)
         overrides = self.overrides()
-        if prompt == info["original_prompt"] and expected == info["original_expected"]:
+        same_rule = (expected == info["original_expected"] if info["scorer"] != "effort_probe" else
+                     {k: expected[k] for k in ("effort", "label")} == {k: info["original_expected"].get(k) for k in ("effort", "label")})
+        if prompt == info["original_prompt"] and same_rule and title == info["original_title"]:
             overrides.pop(case_id, None)
         else:
             if case_id not in overrides and len(overrides) >= 200:
                 raise ValueError("最多保存 200 道修改过的题目")
-            sha = hashlib.sha256(json.dumps([prompt, expected], ensure_ascii=False).encode()).hexdigest()
+            if same_rule:
+                expected = info["original_expected"]
+            sha = hashlib.sha256(json.dumps([prompt, expected, title], ensure_ascii=False).encode()).hexdigest()
             from .storage import utcnow
-            overrides[case_id] = {"prompt": prompt, "expected": expected, "sha": sha, "updated_at": utcnow()}
+            overrides[case_id] = {"prompt": prompt, "expected": expected, "sha": sha, "updated_at": utcnow(),
+                                  "title": title if title != info["original_title"] else None}
         self.storage.set_meta("case_overrides", overrides)
         return self.editor(case_id)
 
@@ -167,7 +190,7 @@ class QuestionPacks:
         overrides = self.overrides()
         overrides.pop(case_id, None)
         self.storage.set_meta("case_overrides", overrides)
-        return {**info, "edited": False, "prompt": info["original_prompt"], "expected": info["original_expected"]}
+        return {**info, "edited": False, "title": info["original_title"], "prompt": info["original_prompt"], "expected": info["original_expected"]}
 
     def catalog(self):
         catalog = load_catalog()
@@ -185,7 +208,7 @@ class QuestionPacks:
 
     def public(self):
         catalog = self.catalog()
-        allowed = {"id", "title", "module", "description", "estimated_input_tokens", "max_output_tokens", "manual", "requires_vision", "timeout_seconds", "editable", "edited"}
+        allowed = {"id", "title", "module", "description", "estimated_input_tokens", "max_output_tokens", "manual", "requires_vision", "timeout_seconds", "editable", "edited", "title_edited"}
         catalog["cases"] = [{k: v for k, v in case.items() if k in allowed} for case in catalog["cases"]]
         return catalog
 

@@ -40,12 +40,12 @@ const commonDefinitions = [
   { id: 'svg.qinshihuang', name: '秦始皇' },
   { id: 'fingerprint.modeltrace', name: '模型指纹' },
   { id: 'ability.candy', name: '经典糖果' },
-  { id: 'compatibility.degrade', name: 'GPT 降智检测' },
+  { id: 'compatibility.degrade', name: 'gpt-6.3-astra专用检测' },
 ]
 const commonIds = new Set(commonDefinitions.map(item => item.id))
 const commonCases = computed(() => commonDefinitions.flatMap(item => {
   const test = props.catalog?.cases.find(test => test.id === item.id)
-  return test ? [{ ...test, displayName: item.name }] : []
+  return test ? [{ ...test, displayName: test.title_edited ? test.title : item.name }] : []
 }))
 const otherModules = computed(() => props.catalog?.modules.filter(module => moduleCases(module.id).length > 0) || [])
 let modelGeneration = 0

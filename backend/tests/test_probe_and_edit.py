@@ -114,13 +114,40 @@ def test_edit_objective_question_and_reset(tmp_path):
         listed = next(c for c in client.get("/api/catalog").json()["cases"] if c["id"] == "ability.candy")
         assert listed["edited"] is True and listed["editable"] is True and "expected" not in listed
         assert "+edit-" in client.get("/api/catalog").json()["version"]
-        for cid in ("svg.pelican", "fingerprint.modeltrace", "compatibility.tools", "context.front", "compatibility.degrade"):
+        for cid in ("svg.pelican", "fingerprint.modeltrace", "compatibility.tools", "context.front"):
             assert client.get(f"/api/cases/{cid}/edit").status_code == 400
         assert client.put("/api/cases/ability.sets/edit", headers=headers, json={"prompt": "p", "expected": {"a": 1}}).status_code == 400
+        titled = client.put("/api/cases/ability.candy/edit", headers=headers, json={"title": "我的糖果题", "prompt": "新题面：答案是 22", "expected": 22}).json()
+        assert titled["title"] == "我的糖果题" and titled["original_title"] == "经典糖果题"
+        listed = next(c for c in client.get("/api/catalog").json()["cases"] if c["id"] == "ability.candy")
+        assert listed["title"] == "我的糖果题" and listed["title_edited"] is True
         reset = client.delete("/api/cases/ability.candy/edit", headers=headers).json()
+        assert reset["title"] == "经典糖果题"
         assert reset["edited"] is False and packs.case("ability.candy")["expected"] == 21
         # saving the original text back also clears the edit
         client.put("/api/cases/ability.candy/edit", headers=headers, json={"prompt": info["prompt"], "expected": 21})
         assert client.get("/api/cases/ability.candy/edit").json()["edited"] is False
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_edit_astra_probe_target_and_effort(tmp_path):
+    gateway = ProbeGateway(True)
+    client, headers, profile = start(tmp_path, gateway, "m")
+    try:
+        info = client.get("/api/cases/compatibility.degrade/edit").json()
+        assert info["scorer"] == "effort_probe" and info["expected"]["label"] == "gpt-6.3-astra"
+        for bad in ({"label": "gpt.*", "effort": "disabled"}, {"label": "gpt-7", "effort": "Disabled!"}, "x"):
+            assert client.put("/api/cases/compatibility.degrade/edit", headers=headers, json={"prompt": "Reply with OK.", "expected": bad}).status_code == 400
+        saved = client.put("/api/cases/compatibility.degrade/edit", headers=headers,
+                           json={"title": "gpt-7-astra专用检测", "prompt": "Reply with OK.", "expected": {"label": "gpt-7-astra", "effort": "disabled", "models": ".*"}}).json()
+        assert saved["edited"] and saved["expected"]["models"] != ".*"  # 匹配规则由型号名生成
+        assert run_probe(client, headers, profile, "gpt-6.3-astra")["status"] == "unsupported"
+        result = run_probe(client, headers, profile, "openai/gpt-7-astra")
+        assert result["status"] == "failed" and result["title"] == "gpt-7-astra专用检测"
+        assert run_probe(client, headers, profile, "gpt-7-astra-mini")["status"] == "unsupported"
+        # 改回原型号、原值、原标题即恢复原题
+        client.put("/api/cases/compatibility.degrade/edit", headers=headers, json={"prompt": "Reply with OK.", "expected": {"label": "gpt-6.3-astra", "effort": "disabled"}})
+        assert client.get("/api/cases/compatibility.degrade/edit").json()["edited"] is False
     finally:
         client.__exit__(None, None, None)

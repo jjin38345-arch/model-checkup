@@ -259,7 +259,7 @@
     {
       "id": "compatibility.degrade",
       "module": "compatibility",
-      "title": "GPT 降智检测",
+      "title": "gpt-6.3-astra专用检测",
       "description": "向 gpt-6.3-astra 发一次 persistent（effort=disabled）请求，被拒绝即疑似降智；只适用于该型号。",
       "messages": [
         {
