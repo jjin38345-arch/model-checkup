@@ -22,6 +22,7 @@ export interface Preview { requests: number; max_output_tokens: number; estimate
 export type RunStatus = 'queued' | 'running' | 'completed' | 'cancelled' | 'interrupted'
 export interface RunSummary {
   id: string; status: RunStatus; created_at: string; models: string[]; total: number; completed: number
+  profile_name?: string | null; profile_exists?: boolean; protocol?: Protocol | null
 }
 export type ResultStatus = 'passed' | 'failed' | 'error' | 'unsupported' | 'review' | 'cancelled' | 'observed'
 export type FingerprintEngineId = 'dubias' | 'modeltrace' | 'both'

@@ -87,6 +87,17 @@ class CaseEditBody(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=100)
 
 
+class DeleteRunsBody(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=500)
+
+    @field_validator("ids")
+    @classmethod
+    def check_ids(cls, value):
+        if any(not re.fullmatch(r"[0-9a-f]{24}", item) for item in value):
+            raise ValueError("记录 ID 不合法")
+        return value
+
+
 class UpdateBody(BaseModel):
     commit: str = Field(pattern=r"^[0-9a-f]{40}$")
 
@@ -227,7 +238,7 @@ def create_app(settings: Settings | None = None, gateway=None):
 
     @app.get("/api/status")
     async def status(request: Request):
-        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.3.4"}
+        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.3.5"}
 
     @app.post("/api/vault/setup")
     async def setup(body: PasswordBody):
@@ -397,7 +408,34 @@ def create_app(settings: Settings | None = None, gateway=None):
 
     @app.get("/api/runs")
     async def list_runs(current=Depends(session)):
-        return [{k: run[k] for k in ("id", "status", "created_at", "models", "total", "completed")} for run in storage.runs()]
+        # 记录里保存的是测试当时的密钥名称；旧记录没有时用当前同 ID 的密钥名补上
+        names = {p["id"]: p["name"] for p in storage.profiles()}
+        rows = []
+        for run in storage.runs():
+            row = {k: run[k] for k in ("id", "status", "created_at", "models", "total", "completed")}
+            profile_id = (run.get("config") or {}).get("profile_id")
+            row["profile_name"] = run.get("profile_name") or names.get(profile_id)
+            row["profile_exists"] = profile_id in names
+            row["protocol"] = run.get("protocol")
+            rows.append(row)
+        return rows
+
+    @app.post("/api/runs/delete")
+    async def delete_runs(body: DeleteRunsBody, current=Depends(session)):
+        """批量删除记录；排队或运行中的记录跳过，不会中断任务。"""
+        async with maintenance:
+            check_session(current)
+            deleted, skipped = [], []
+            for run_id in dict.fromkeys(body.ids):
+                run = storage.run(run_id)
+                if not run:
+                    continue
+                if run_id in runner.tasks or run["status"] in {"queued", "running"}:
+                    skipped.append(run_id)
+                    continue
+                storage.delete_run(run_id)
+                deleted.append(run_id)
+        return {"deleted": deleted, "skipped": skipped}
 
     @app.get("/api/runs/{run_id}")
     async def run_detail(run_id: str, current=Depends(session)):

@@ -64,6 +64,7 @@ export const api = {
   runs: () => request<RunSummary[]>('/runs'),
   run: (id: string) => request<RunDetail>(`/runs/${segment(id)}`),
   deleteRun: (id: string) => request<void>(`/runs/${segment(id)}`, 'DELETE', undefined, true),
+  deleteRuns: (ids: string[]) => request<{ deleted: string[]; skipped: string[] }>('/runs/delete', 'POST', { ids }),
   cancel: (id: string) => request<void>(`/runs/${segment(id)}/cancel`, 'POST', {}, true),
   retry: (id: string) => request<{ id: string; retrying: number }>(`/runs/${segment(id)}/retry`, 'POST', {}),
   review: (id: string, result: string, body: { score: number; note: string }) => request<void>(`/runs/${segment(id)}/results/${segment(result)}/review`, 'POST', body, true),
