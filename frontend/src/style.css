@@ -604,3 +604,5 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-subtle) 70%, trans
   .toast { bottom: 15px; padding: 10px 12px; width: max-content; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
+/* 设置页：单个复选框行 */
+.check-row { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: calc(13px * var(--font-scale, 1)); cursor: pointer; }

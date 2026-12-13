@@ -163,7 +163,8 @@ def test_profile_in_use_cannot_be_edited(client, judge):
 def test_display_and_proxy_settings_are_local_and_opt_in(client):
     assert client.get("/api/settings").status_code == 401
     headers = unlock(client)
-    defaults = {"font_size": 14, "update_proxy_mode": "system", "update_proxy_url": ""}
+    defaults = {"font_size": 14, "update_proxy_mode": "system", "update_proxy_url": "",
+                "fingerprint_engine": "dubias", "tokenizer_probe": False}
     assert client.get("/api/settings").json() == defaults
     fixture = {"update_proxy_mode": "custom", "update_proxy_url": "http://proxy-user:proxy-password@localhost:7897"}
     assert client.patch("/api/settings", json=fixture).status_code == 403
@@ -173,7 +174,7 @@ def test_display_and_proxy_settings_are_local_and_opt_in(client):
     response = client.patch("/api/settings", headers=headers, json={"font_size": 18})
     assert response.json() == {**defaults, "font_size": 18}
     response = client.patch("/api/settings", headers=headers, json={"update_proxy_mode": "custom", "update_proxy_url": "http://host.docker.internal:7897/"})
-    assert response.json() == {"font_size": 18, "update_proxy_mode": "custom", "update_proxy_url": "http://host.docker.internal:7897"}
+    assert response.json() == {**defaults, "font_size": 18, "update_proxy_mode": "custom", "update_proxy_url": "http://host.docker.internal:7897"}
     assert client.app.state.fingerprint_store._network() == {"mode": "custom", "url": "http://host.docker.internal:7897"}
 
 

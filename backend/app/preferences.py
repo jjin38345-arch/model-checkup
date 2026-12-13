@@ -9,6 +9,8 @@ class AppPreferences(BaseModel):
     font_size: Literal[14, 16, 18, 20] = 14
     update_proxy_mode: Literal["system", "direct", "custom"] = "system"
     update_proxy_url: str = Field(default="", max_length=512)
+    fingerprint_engine: Literal["dubias", "modeltrace", "both"] = "dubias"
+    tokenizer_probe: bool = False
 
     @model_validator(mode="after")
     def validate_proxy(self):
@@ -23,6 +25,8 @@ class PreferencesPatch(BaseModel):
     font_size: Literal[14, 16, 18, 20] | None = None
     update_proxy_mode: Literal["system", "direct", "custom"] | None = None
     update_proxy_url: str | None = Field(default=None, max_length=512)
+    fingerprint_engine: Literal["dubias", "modeltrace", "both"] | None = None
+    tokenizer_probe: bool | None = None
 
 
 class Preferences:
@@ -40,3 +44,7 @@ class Preferences:
     def network(self):
         settings = self.get()
         return {"mode": settings["update_proxy_mode"], "url": settings["update_proxy_url"]}
+
+    def fingerprint_mode(self):
+        settings = self.get()
+        return {"engine": settings["fingerprint_engine"], "tokenizer_probe": settings["tokenizer_probe"]}

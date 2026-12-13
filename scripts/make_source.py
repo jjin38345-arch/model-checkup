@@ -16,6 +16,9 @@ paths = [ROOT / name for name in (
     "frontend/index.html", "frontend/package.json", "frontend/package-lock.json", "frontend/tsconfig.json", "frontend/vite.config.ts",
     "packs/build_packs.py", "packs/core.json", "packs/specialized.json", "backend/vendor/modeltrace/LICENSE",
     "backend/vendor/modeltrace/provenance.json", "backend/vendor/modeltrace/data/unified_bank.json",
+    "backend/vendor/dubias/LICENSE", "backend/vendor/dubias/provenance.json", "backend/vendor/dubias/templates.json",
+    "backend/vendor/dubias/data/bundle.json", "backend/vendor/dubias/data/shared_detector.bin",
+    "backend/vendor/dubias/data/tokenizer_bank.json", "backend/tests/dubias_conformance.json",
 )]
 for directory, suffixes in (
     ("backend/app", {".py"}), ("backend/vendor", {".py"}), ("backend/tests", {".py"}),
@@ -35,7 +38,8 @@ with ZipFile(archive, "w", ZIP_DEFLATED, compresslevel=9) as output:
 with ZipFile(archive) as package:
     assert package.testzip() is None
     names = set(package.namelist())
-    assert {"frontend/src/components/SettingsView.vue", "backend/app/native.py", "native.spec", "scripts/build_windows.cmd"} <= names
+    assert {"frontend/src/components/SettingsView.vue", "backend/app/native.py", "native.spec", "scripts/build_windows.cmd",
+            "backend/app/dubias_store.py", "backend/vendor/dubias/data/shared_detector.bin"} <= names
 os.replace(archive, DESTINATION)
 with DESTINATION.open("rb") as handle:
     print(DESTINATION, len(names), "files", DESTINATION.stat().st_size, "bytes", hashlib.file_digest(handle, "sha256").hexdigest())

@@ -23,7 +23,7 @@ for v in $(docker volume ls -q); do
   echo "      位置：$mp"
 done
 
-h "模型体检台数据卷内容"
+h "模型检测数据卷内容"
 docker run --rm --entrypoint sh -v model-bench_model_bench_data:/data:ro local/model-bench:0.2.1 \
   -c 'du -sh /data; ls -la /data' 2>/dev/null || echo "  无法读取（镜像或数据卷不存在）"
 
@@ -39,9 +39,9 @@ done
 h "网络（非默认）"
 docker network ls --format '{{.Name}}\t{{.Driver}}' | grep -vE '^(bridge|host|none)\b' | sed 's/^/  /' || true
 
-h "WSL 主目录里的模型体检台残留"
+h "WSL 主目录里的模型检测残留"
 ls -d "$HOME"/modelcheckup-* "$HOME"/.modelcheckup-build.* "$HOME"/modelbench-backup 2>/dev/null | sed 's/^/  /' || true
 [ -z "$(ls -d "$HOME"/modelcheckup-* "$HOME"/.modelcheckup-build.* "$HOME"/modelbench-backup 2>/dev/null)" ] && echo "  无"
 
-h "模型体检台状态"
+h "模型检测状态"
 curl -fsS --noproxy '*' http://127.0.0.1:8789/api/status; echo

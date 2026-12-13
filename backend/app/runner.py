@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from vendor.dubias.tokenizer import PROBE_OUTPUT_TOKENS
 from .catalog import execute_tool, get_case, load_catalog
 from .scoring import render_svg_png, score_case
 from .storage import utcnow
@@ -76,7 +77,8 @@ class Runner:
         except KeyError:
             raise ValueError("所选题目不存在") from None
         multiplier = len(config.models) * config.repeats
-        per_round = sum(3 if c["module"] == "fingerprint" else 3 if c.get("tools") else 1 for c in cases)
+        fingerprint_requests = self.engine.requests_per_case() if any(c["module"] == "fingerprint" for c in cases) else 0
+        per_round = sum(fingerprint_requests if c["module"] == "fingerprint" else 3 if c.get("tools") else 1 for c in cases)
         judge_requests = sum(1 for c in cases if c["module"] == "svg" and c.get("manual") and c.get("scorer") != "html_anim") if config.judge else 0
         requests = multiplier * (per_round + judge_requests)
         if requests > 240:
@@ -85,7 +87,11 @@ class Runner:
         if config.judge:
             warnings.append("已启用额外模型裁判：作品与题面会发送给所选裁判，裁判消耗单独记录。")
         if any(c["module"] == "fingerprint" for c in cases):
-            warnings.append("指纹包括三条长整数挑战；过低的输出上限可能导致样本不足，无法归因。")
+            mode = self.engine.mode()
+            warnings.append("指纹包括三条长整数挑战；过低的输出上限可能导致样本不足，无法归因。" if mode["engine"] != "both"
+                            else "指纹同时运行 Dubias 和 ModelTrace，共六条长整数挑战，请求和费用是单个引擎的两倍。")
+            if mode["tokenizer_probe"]:
+                warnings.append("已开启分词器探测：每个模型每轮另发若干条很短的请求（通常约 12 条，按最多 22 条估算），结果只作参考。")
         if any(c["module"] == "context" for c in cases):
             warnings.append("长上下文长度是估算，不同分词器的实际 token 数量不同。")
         return {
@@ -117,7 +123,8 @@ class Runner:
             "completed": 0, "config": config.model_dump(), "profile_name": profile["name"],
             "pack_version": self.catalog()["version"], "protocol": profile["protocol"], "endpoint": profile["base_url"],
             "scoring_version": "rules-v1",
-            "fingerprint_version": snapshot.get("id", snapshot.get("version", "unknown")), "results": [],
+            "fingerprint_version": snapshot.get("id", snapshot.get("version", "unknown")),
+            "fingerprint_engine": snapshot.get("engine", "modeltrace"), "results": [],
         }
         self.storage.save_run(document)
         self.owners[run_id] = session.token_hash
@@ -165,7 +172,7 @@ class Runner:
         snapshot = self.engine.snapshot()
         current_version = snapshot.get("id", snapshot.get("version", "unknown"))
         if "fingerprint" in modules.values() and current_version != run.get("fingerprint_version"):
-            raise ValueError(f"本记录使用指纹库 {str(run.get('fingerprint_version'))[:12]}，当前激活的是 {str(current_version)[:12]}；请先在指纹库切回原版本再重试，以免同一份报告混用两个版本")
+            raise ValueError(f"本记录使用的指纹引擎或指纹库（{str(run.get('fingerprint_version'))[:15]}）与当前设置（{str(current_version)[:15]}）不同；请先在设置或指纹库页切回原来的引擎和版本再重试，以免同一份报告混用")
         run.setdefault("retry_history", []).append({"at": utcnow(), "items": len(jobs), "endpoint": profile["base_url"], "protocol": profile["protocol"]})
         run["endpoint"], run["protocol"] = profile["base_url"], profile["protocol"]
         run["status"] = "queued"
@@ -259,6 +266,25 @@ class Runner:
             current["error"] = "任务内部处理失败，已停止；未自动重发模型请求"
             self.storage.save_run(current)
 
+    async def _probe_tokenizer(self, attempts, base, protocol, model):
+        """Short requests whose input-token counts identify the upstream tokenizer (reference only)."""
+        async def ask(prompt, label):
+            response = await self._request(attempts, label, **(base | {"max_tokens": PROBE_OUTPUT_TOKENS if protocol == "messages" else None}),
+                                           messages=[{"role": "user", "content": prompt}])
+            metrics = response["metrics"]
+            tokens = metrics.get("input_tokens")
+            if tokens is None:
+                raise ValueError("接口没有在用量（usage）里返回输入 token 数，无法探测分词器")
+            if protocol == "messages":
+                tokens += (metrics.get("cache_creation_input_tokens") or 0) + (metrics.get("cache_read_input_tokens") or 0)
+            return tokens
+        try:
+            return await self.engine.probe_tokenizer(ask, model)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return {"error": "分词器探测未完成；指纹排名不受影响", "verdict": None, "requests": 0, "steps": [], "classes": []}
+
     async def _request(self, attempts, label, gateway=None, **kwargs):
         for attempt in range(2):
             started = time.perf_counter()
@@ -292,6 +318,8 @@ class Runner:
                 except asyncio.CancelledError:
                     await asyncio.gather(inference, return_exceptions=True)
                     raise
+                if snapshot.get("tokenizer_probe"):
+                    fingerprint["tokenizer"] = await self._probe_tokenizer(result["attempts"], base, profile["protocol"], model)
                 result.update(status="observed", reason=fingerprint.get("reason", "行为相似性仅供参考，不是身份认证"), fingerprint=fingerprint, answer="\n\n---\n\n".join(outputs))
                 result["metrics"] = self._sum_metrics(result["attempts"])
                 return result

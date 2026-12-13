@@ -14,3 +14,5 @@ release
 *.zip
 *.tar.gz
 backups
+# 本地维护用的交接文档，不进仓库
+AGENTS.md

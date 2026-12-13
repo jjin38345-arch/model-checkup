@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import type { RunDetail } from '../types'
 import { modelOverview, number, resultOutcome, validRatio } from '../utils'
 import FingerprintReport from './FingerprintReport.vue'
+import FingerprintRounds from './FingerprintRounds.vue'
 
 const props = defineProps<{ run: RunDetail }>()
 const selectedModel = ref('')
@@ -19,6 +20,7 @@ watch(models, available => {
 
 const results = computed(() => props.run.results.filter(result => result.model === selectedModel.value))
 const overview = computed(() => modelOverview(results.value))
+const roundSummary = computed(() => (props.run.fingerprint_summary ?? []).filter(item => item.model === selectedModel.value))
 const fingerprintIds = computed(() => new Set(overview.value.fingerprints.map(result => result.id)))
 const rows = computed(() => {
   const totals = new Map<string, number>()
@@ -123,6 +125,7 @@ function metric(value: number | null | undefined, unit: string, digits = 0, divi
           <h3>结果清单</h3>
           <span>{{ results.length }} 项已返回</span>
         </div>
+        <FingerprintRounds :items="roundSummary" />
         <ol v-if="rows.length" class="outcome-list">
           <li v-for="row in rows" :key="row.result.id" class="outcome-item">
             <div class="item-heading">

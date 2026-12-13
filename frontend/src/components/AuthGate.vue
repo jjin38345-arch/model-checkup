@@ -27,7 +27,7 @@ async function submit() {
   <main class="auth-layout">
     <section class="auth-intro">
       <span class="eyebrow"><span class="status-dot" /> LOCAL WORKSPACE</span>
-      <h1>给模型做一次<br /><span>有据可查的体检。</span></h1>
+      <h1>给模型做一次<br /><span>有据可查的检测。</span></h1>
       <p class="auth-lead">连接你自己的 API，按能力分项测试。<br />不造一个 IQ 数字，把判断留给真实结果。</p>
       <div class="auth-features">
         <div><span class="feature-icon"><KeyRound :size="19" /></span><div><strong>你的密钥，仅在本地管理</strong><p>手动添加命名 API 密钥，独立口令加密保存。</p></div></div>

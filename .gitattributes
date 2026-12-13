@@ -4,4 +4,5 @@
 *.cmd text eol=crlf
 *.bat text eol=crlf
 *.png binary
+*.bin binary
 *.zip binary

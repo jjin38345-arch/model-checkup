@@ -141,3 +141,40 @@ describe('安全展示辅助', () => {
     for (const url of ['javascript:alert(1)', 'data:image/svg+xml,<svg/>', '//evil.test/api/a.svg', '/index.html', `${origin}/api/../index.html`, 'https://evil.test/api/a.svg']) expect(safeArtifactUrl(url, origin)).toBeUndefined()
   })
 })
+
+
+describe('Dubias 与双引擎报告', () => {
+  const dubias = (verdict: 'ranked' | 'partial' | 'not_model' | 'insufficient'): TestResult => ({
+    id: 'fp-d', model: 'mock-model', case_id: 'fingerprint.modeltrace', title: '指纹', module: 'fingerprint', status: 'observed',
+    score: null, max_score: 100, answer: '', reason: '', metrics: {},
+    fingerprint: { engine: 'dubias', verdict, name: verdict === 'ranked' || verdict === 'partial' ? 'claude-opus-5' : null, family: 'Claude', probability: verdict === 'ranked' ? 0.93 : null, used_outputs: 3, reference_models: 84,
+      candidates: [{ id: 'claude-opus-5', name: 'claude-opus-5', family: 'Claude', score: 2.1, probability: verdict === 'ranked' ? 0.93 : null }],
+      diagnostics: [0, 1, 2].map(index => ({ index, accepted: true, parsed_numbers: 300, minimum_numbers: 165, expected_count: 300 })),
+      tokenizer: { verdict: 'exact', top: { id: 'o200k', series: 'o200k_base', lab: 'OpenAI', exact: 0.99, related: 0.01, matched: 11, compared: 11 }, confidence: 0.99, claim: { expected: [], vendor: 'Anthropic', first_party: true, probability: 0.01, status: 'inconsistent' }, classes: [], requests: 13, steps: [] } },
+  })
+  it('Dubias 结论写明库内置信度且不说成身份证明', () => {
+    const outcome = resultOutcome(dubias('ranked'))
+    expect(outcome.title).toBe('库内最像：claude-opus-5')
+    expect(outcome.detail).toContain('93.0%')
+    expect(outcome.detail).toContain('不是身份证明')
+    expect(resultOutcome(dubias('partial')).badge).toBe('部分排名')
+    expect(resultOutcome(dubias('not_model')).title).toBe('不像语言模型的回答')
+  })
+  it('两个都跑时以 Dubias 为主并附 ModelTrace', () => {
+    const row = dubias('ranked')
+    row.fingerprint = { engine: 'both', dubias: row.fingerprint!, modeltrace: { verdict: 'unknown', name: null, reason: '库外', candidates: [] } }
+    const outcome = resultOutcome(row)
+    expect(outcome.title).toContain('库内最像：claude-opus-5')
+    expect(outcome.title).toContain('ModelTrace：未匹配')
+  })
+  it('报告组件渲染 Dubias 候选与分词器核对', async () => {
+    const { createSSRApp } = await import('vue')
+    const { renderToString } = await import('@vue/server-renderer')
+    const { default: FingerprintReport } = await import('./components/FingerprintReport.vue')
+    const html = await renderToString(createSSRApp(FingerprintReport, { result: dubias('ranked') }))
+    expect(html).toContain('库内候选')
+    expect(html).toContain('claude-opus-5')
+    expect(html).toContain('分词器：o200k_base')
+    expect(html).toContain('与所填模型不一致')
+  })
+})

@@ -2,6 +2,7 @@ from pathlib import Path
 
 root = Path(SPECPATH)
 reference = root / "backend" / "vendor" / "modeltrace"
+dubias = root / "backend" / "vendor" / "dubias"
 a = Analysis(
     [str(root / "backend" / "native_launcher.py")],
     pathex=[str(root / "backend")],
@@ -13,6 +14,12 @@ a = Analysis(
         (str(reference / "data" / "unified_bank.json"), "vendor/modeltrace/data"),
         (str(reference / "LICENSE"), "vendor/modeltrace"),
         (str(reference / "provenance.json"), "vendor/modeltrace"),
+        (str(dubias / "data" / "bundle.json"), "vendor/dubias/data"),
+        (str(dubias / "data" / "shared_detector.bin"), "vendor/dubias/data"),
+        (str(dubias / "data" / "tokenizer_bank.json"), "vendor/dubias/data"),
+        (str(dubias / "templates.json"), "vendor/dubias"),
+        (str(dubias / "LICENSE"), "vendor/dubias"),
+        (str(dubias / "provenance.json"), "vendor/dubias"),
     ],
     hiddenimports=[
         "anyio._backends._asyncio",

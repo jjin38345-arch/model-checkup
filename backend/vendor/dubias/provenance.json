@@ -1,0 +1,77 @@
+{
+  "repository": "https://github.com/Ikaleio/dubias",
+  "code_commit": "dbd87fdc57e20a7f4409e54f24009154968ee680",
+  "code_commit_date": "2026-12-11T19:22:39Z",
+  "license": "MIT (Copyright (c) 2026 xqy2006)",
+  "data_built_at": "2026-12-11T19:13:40.366Z",
+  "detector_schema": "shared-detector-v2",
+  "data_schema": "lmfpd-data-v1",
+  "files": {
+    "_types.py": {
+      "upstream_path": "sdk/python/src/lmfpd/_types.py",
+      "upstream_git_blob_sha1": "2b4416b04201ced5b3d2f3a473007bc6b84b8b1d",
+      "vendored_sha256": "4a594f6b428d7c89a57313d9e1dbff9650f0e89b2e8439b7ef2586747037b6ea"
+    },
+    "_features.py": {
+      "upstream_path": "sdk/python/src/lmfpd/_features.py",
+      "upstream_git_blob_sha1": "f5439ea6d4841e5b0fd28f968126025fc652cccb",
+      "vendored_sha256": "d478f31e9301872a869df7a85c55d1eb0d7349bae4c28f30d110b1f3ebd9d297"
+    },
+    "_ranker.py": {
+      "upstream_path": "sdk/python/src/lmfpd/_ranker.py",
+      "upstream_git_blob_sha1": "9a3058ad2b8fc5c1db0bd0c2d950722e2ae8125d",
+      "vendored_sha256": "31066246f4b123ceff0d9db7a6f7ec193eea286407b3313da6b2fa3ce99a9486"
+    },
+    "_codec.py": {
+      "upstream_path": "sdk/python/src/lmfpd/_codec.py",
+      "upstream_git_blob_sha1": "c33d2cc22a9f038e44411af5d8b9241351c8cf4b",
+      "vendored_sha256": "2c0479e89dd7ea125865c41983b6ca5df3be904705ff1159e2992bcfa913df0f"
+    },
+    "_analysis.py": {
+      "upstream_path": "sdk/python/src/lmfpd/_analysis.py",
+      "upstream_git_blob_sha1": "47f50ace6c7c62fda9edfbe120e14db3365a9196",
+      "vendored_sha256": "30245d5f65c450c6bd8c052336e25c6c192a06f3f391add1880451d699ab5771"
+    },
+    "_challenge.py": {
+      "upstream_path": "sdk/python/src/lmfpd/_challenge.py",
+      "upstream_git_blob_sha1": "9962760c017e30f804a5bccd8959d2f54a6ed9e9",
+      "vendored_sha256": "625aa412ce05dcf99a20eed51270e5acdf4d94e48bb9b7f80c97f529e7951ae9",
+      "modification": "Only files(\"lmfpd\") -> files(__package__) so templates.json loads from this package."
+    },
+    "templates.json": {
+      "upstream_path": "sdk/python/src/lmfpd/templates.json",
+      "upstream_git_blob_sha1": "d3f280d47c49ffb94db8dffd3b8a7423ed8c0c16",
+      "vendored_sha256": "c1d3f60cef699c18ee074679a9e30404459dfdf2e6587b23010735fc10c42fac"
+    },
+    "LICENSE": {
+      "upstream_path": "LICENSE",
+      "upstream_git_blob_sha1": "ce5be481b5259e4df7a182d6df0b2f21661f21a6",
+      "vendored_sha256": "238afb57e498990742f84b9ce6167b4e256ac06104a9938ce953bc41c14bea51"
+    },
+    "data/shared_detector.bin": {
+      "upstream_path": "data/shared_detector.bin",
+      "upstream_git_blob_sha1": "0a451fb1477bcf50b14ba5968534fba7c1adcaa6",
+      "vendored_sha256": "0dd5c242c23eeda1b936e200faaf665e54fca95e2787065127c005e6dd346236"
+    },
+    "data/tokenizer_bank.json": {
+      "upstream_path": "data/tokenizer_bank.json",
+      "upstream_git_blob_sha1": "a6d83247264eed64550ac3e2a5e76fa6f804c197",
+      "vendored_sha256": "6dbf15a693deabfc36c4dfab9da64e9cdeee518f54eecf9cc69567ff5af26723"
+    },
+    "data/bundle.json": {
+      "upstream": "npm lmfpd-data@0.0.1797016988390 bundle.json (same build as data/unified_bank.json built_at 2026-12-11T19:13:40.366Z)",
+      "vendored_sha256": "b1c96934f6ff701c379e4b71cb091c08e1326a7b1f1d96152aa2143702db3f01"
+    },
+    "tokenizer.py": {
+      "ported_from": [
+        "shared/tokenizer-bank.ts",
+        "shared/tokenizer-posterior.ts",
+        "shared/tokenizer-probe.ts"
+      ],
+      "note": "Local Python port; validated against the upstream offline evaluation (62/62 classes, noise-free and eps05).",
+      "vendored_sha256": "19304910a1ee50298597a3e04fa3c77c29d235ae39f5aaf7fe096a02b5edc09a"
+    }
+  },
+  "local_adapter": "__init__.py, app/dubias_store.py and app/fingerprint.py are local adapters. Data updates replace only bundle.json + shared_detector.bin, never Python code.",
+  "checksum_note": "SHA256 and Git blob IDs provide traceability, not digital signatures or model identity authentication."
+}

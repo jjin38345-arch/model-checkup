@@ -20,10 +20,22 @@ export interface RunSummary {
   id: string; status: RunStatus; created_at: string; models: string[]; total: number; completed: number
 }
 export type ResultStatus = 'passed' | 'failed' | 'error' | 'unsupported' | 'review' | 'cancelled' | 'observed'
+export type FingerprintEngineId = 'dubias' | 'modeltrace' | 'both'
+export interface TokenizerClassScore { id: string; series: string; lab: string; exact: number; related: number; matched: number; compared: number; note?: string | null }
+export interface TokenizerReport {
+  verdict: 'exact' | 'related' | 'unknown' | null; top?: TokenizerClassScore | null; confidence?: number | null
+  claim?: { expected: string[]; expected_series?: string[]; vendor: string; first_party: boolean; probability: number; status: 'consistent' | 'inconsistent' | 'uncertain' } | null
+  unknown?: number | null; classes: TokenizerClassScore[]; requests: number; answered?: number; baseline_drift?: boolean; error?: string | null
+  bank?: { generated_at: string; classes: number; probes: number }
+  steps: { probe: string | null; state: string; tokens?: number | null }[]
+}
 export interface FingerprintResult {
-  verdict?: 'matched' | 'unknown' | 'insufficient'
+  engine?: FingerprintEngineId
+  verdict?: 'matched' | 'unknown' | 'insufficient' | 'ranked' | 'partial' | 'not_model'
   name?: string | null; score?: number | null; reason?: string; used_outputs?: number
-  candidates?: { name: string; id?: string; score?: number | null; engine_weight?: number | null }[]
+  family?: string | null; probability?: number | null; reference_models?: number; built_at?: string
+  dubias?: FingerprintResult; modeltrace?: FingerprintResult; tokenizer?: TokenizerReport
+  candidates?: { name: string; id?: string; score?: number | null; engine_weight?: number | null; probability?: number | null; family?: string }[]
   diagnostics?: { index: number; name?: string; parsed_numbers?: number; minimum_numbers?: number; expected_count?: number; accepted: boolean; reason?: string }[]
   [key: string]: unknown
 }
@@ -42,13 +54,21 @@ export interface RunDetail extends RunSummary {
   config: RunConfig; fingerprint_version: string; results: TestResult[]
   pack_version?: string; scoring_version?: string; protocol?: Protocol
   retry_history?: { at: string; items: number; endpoint: string; protocol: Protocol }[]
+  fingerprint_engine?: FingerprintEngineId
+  fingerprint_summary?: FingerprintRoundSummary[]
+}
+export interface FingerprintRoundSummary {
+  model: string; case_id: string; engine: 'dubias' | 'modeltrace'; rounds: number; decided: number
+  top: string | null; agree: number; consistency: number; family: string | null; family_agree: number
+  mean_probability: number | null; votes: { name: string; count: number }[]
 }
 export interface FingerprintStatus {
-  active: string
-  versions: { id: string; created_at: string; models: number; source: string; commit?: string; sha256?: string; origin?: string; in_use: boolean; can_delete: boolean; report_count: number }[]
-  coverage: string[]; source: string; note: string
+  active: string; engine?: 'dubias' | 'modeltrace'; selected_engine?: FingerprintEngineId
+  versions: { id: string; created_at: string; models: number; source: string; commit?: string; sha256?: string; origin?: string; built_at?: string; in_use: boolean; can_delete: boolean; report_count: number }[]
+  coverage: string[]; source: string; note: string; families?: { name: string; count: number }[]
 }
+export interface DubiasCheck { status: 'current' | 'available' | 'error'; available: boolean; current: string; message: string; remote?: { built_at: string; models: number; sha256: string }; error_code?: string }
 export interface UpdateCheck { status: 'current' | 'available' | 'error'; commit: string | null; available: boolean; current: string; message: string; error_code?: string }
-export interface AppPreferences { font_size: 14 | 16 | 18 | 20; update_proxy_mode: 'system' | 'direct' | 'custom'; update_proxy_url: string }
+export interface AppPreferences { font_size: 14 | 16 | 18 | 20; update_proxy_mode: 'system' | 'direct' | 'custom'; update_proxy_url: string; fingerprint_engine: FingerprintEngineId; tokenizer_probe: boolean }
 export interface RuntimeInfo { mode: 'docker' | 'native' | 'server'; port: number | null; can_change_port: boolean; can_quit?: boolean; port_help: string; data_dir: string }
 export interface QuestionPack { id: string; name: string; version: string; hash: string; cases_count: number }

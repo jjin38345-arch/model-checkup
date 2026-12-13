@@ -17,7 +17,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .question_packs import EXAMPLE, QuestionPacks
 from .config import Settings
 from .endpoints import normalize_base_url
-from .fingerprint import FingerprintEngine
+from .dubias_store import DubiasStore
+from .fingerprint import FingerprintEngine, fingerprint_summary
 from .fingerprint_updates import FingerprintStore, FingerprintUpdateError
 from .preferences import Preferences, PreferencesPatch
 from .runner import RunConfig, Runner
@@ -94,7 +95,8 @@ def create_app(settings: Settings | None = None, gateway=None):
     vault = Vault(storage, settings.session_seconds)
     preferences = Preferences(storage)
     store = FingerprintStore(settings.data_dir, network_provider=preferences.network)
-    engine = FingerprintEngine(settings.data_dir)
+    dubias_store = DubiasStore(settings.data_dir, network_provider=preferences.network)
+    engine = FingerprintEngine(settings.data_dir, mode_provider=preferences.fingerprint_mode)
     packs = QuestionPacks(storage)
     runner = Runner(storage, vault, gateway, engine, packs)
     storage.interrupt_runs()
@@ -109,7 +111,7 @@ def create_app(settings: Settings | None = None, gateway=None):
         vault.sessions.clear()
         storage.close()
 
-    app = FastAPI(title="本地模型体检台", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app = FastAPI(title="本地模型检测", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.storage, app.state.vault, app.state.runner = storage, vault, runner
     app.state.fingerprint_store = store
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
@@ -177,12 +179,20 @@ def create_app(settings: Settings | None = None, gateway=None):
             raise HTTPException(409, "应用正在切换到新端口")
 
     def fingerprint_status(data):
-        report_counts = storage.fingerprint_references()
-        live_versions = {run.get("fingerprint_version") for rid in runner.tasks if (run := storage.run(rid))}
+        # "Both engines" runs record "<dubias>+<modeltrace>"; count each part.
+        report_counts: dict = {}
+        for key, count in storage.fingerprint_references().items():
+            for part in str(key).split("+"):
+                report_counts[part] = report_counts.get(part, 0) + count
+        live_versions = {part for rid in runner.tasks if (run := storage.run(rid))
+                         for part in str(run.get("fingerprint_version")).split("+")}
         for version in data["versions"]:
             version["in_use"] = version["id"] in live_versions
-            version["can_delete"] = version["id"] != data["active"] and not runner.tasks
+            version["can_delete"] = (version["id"] != data["active"] and not runner.tasks
+                                     and not (data.get("engine") == "dubias" and version.get("origin") == "bundled"))
             version["report_count"] = report_counts.get(version["id"], 0)
+        data["engine"] = data.get("engine", "modeltrace")
+        data["selected_engine"] = preferences.fingerprint_mode()["engine"]
         return data
 
     def get_run(run_id):
@@ -201,6 +211,7 @@ def create_app(settings: Settings | None = None, gateway=None):
             elif item.get("artifact_html"):
                 result["artifact_url"] = f"/api/runs/{run['id']}/results/{item['id']}/artifact.html"
             document["results"].append(result)
+        document["fingerprint_summary"] = fingerprint_summary(run["results"])
         return document
 
     def login_response(token, current):
@@ -210,7 +221,7 @@ def create_app(settings: Settings | None = None, gateway=None):
 
     @app.get("/api/status")
     async def status(request: Request):
-        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.2.7"}
+        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.3.0"}
 
     @app.post("/api/vault/setup")
     async def setup(body: PasswordBody):
@@ -501,6 +512,35 @@ def create_app(settings: Settings | None = None, gateway=None):
             check_session(current)
             require_idle()
             deletion = asyncio.create_task(asyncio.to_thread(store.delete, version))
+            try:
+                data = await asyncio.shield(deletion)
+            except asyncio.CancelledError:
+                await asyncio.gather(deletion, return_exceptions=True)
+                raise
+        return fingerprint_status(data)
+
+    @app.get("/api/fingerprints/dubias")
+    async def dubias_fingerprints(current=Depends(session)):
+        return fingerprint_status(await asyncio.to_thread(dubias_store.status))
+
+    @app.post("/api/fingerprints/dubias/check")
+    async def check_dubias(current=Depends(session)):
+        return await asyncio.to_thread(dubias_store.check)
+
+    @app.post("/api/fingerprints/dubias/update")
+    async def update_dubias(current=Depends(session)):
+        return fingerprint_status(await asyncio.to_thread(dubias_store.update))
+
+    @app.post("/api/fingerprints/dubias/activate")
+    async def activate_dubias(body: RollbackBody, current=Depends(session)):
+        return fingerprint_status(await asyncio.to_thread(dubias_store.activate, body.version))
+
+    @app.delete("/api/fingerprints/dubias/{version}")
+    async def delete_dubias(version: str, current=Depends(session)):
+        async with maintenance:
+            check_session(current)
+            require_idle()
+            deletion = asyncio.create_task(asyncio.to_thread(dubias_store.delete, version))
             try:
                 data = await asyncio.shield(deletion)
             except asyncio.CancelledError:

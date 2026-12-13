@@ -128,8 +128,8 @@
     {
       "id": "fingerprint.modeltrace",
       "module": "fingerprint",
-      "title": "ModelTrace 行为指纹",
-      "description": "运行三条数列挑战，与指纹库比对并报告匹配或拒判。",
+      "title": "模型行为指纹",
+      "description": "运行数列挑战，按设置用 Dubias（默认）或 ModelTrace 与参考库比对。",
       "messages": [
         {
           "role": "user",

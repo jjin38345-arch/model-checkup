@@ -154,7 +154,9 @@ def _build_payload(model: str, protocol: str, messages: list[dict], max_tokens: 
                    tools: list | None, json_mode: bool) -> dict:
     if protocol not in {"chat", "responses", "messages"}:
         raise GatewayError("unsupported")
-    if not isinstance(model, str) or not model or len(model) > 512 or type(max_tokens) is not int or not 1 <= max_tokens <= 32768:
+    # max_tokens=None omits the output limit (tokenizer probes, like upstream Dubias); Messages always needs one.
+    if not isinstance(model, str) or not model or len(model) > 512 or (max_tokens is None and protocol == "messages") \
+            or (max_tokens is not None and (type(max_tokens) is not int or not 1 <= max_tokens <= 32768)):
         raise GatewayError("invalid_response")
     if not isinstance(messages, list) or not 1 <= len(messages) <= 256:
         raise GatewayError("invalid_response")
@@ -220,11 +222,15 @@ def _build_payload(model: str, protocol: str, messages: list[dict], max_tokens: 
                 }} for c in calls]
             converted.append(item)
     if protocol == "responses":
-        payload.update(input=converted, max_output_tokens=max_tokens)
+        payload.update(input=converted)
+        if max_tokens is not None:
+            payload["max_output_tokens"] = max_tokens
         if json_mode:
             payload["text"] = {"format": {"type": "json_object"}}
     else:
-        payload.update(messages=converted, max_tokens=max_tokens)
+        payload.update(messages=converted)
+        if max_tokens is not None:
+            payload["max_tokens"] = max_tokens
         if protocol == "chat":
             payload["stream_options"] = {"include_usage": True}
             if json_mode:
@@ -286,6 +292,11 @@ class _StreamState:
                 if type(value) is int and 0 <= value <= 10**12:
                     self.metrics[target] = value
                     break
+        # Messages reports cache writes/reads outside input_tokens; the tokenizer probe adds them back.
+        for name in ("cache_creation_input_tokens", "cache_read_input_tokens"):
+            value = usage.get(name)
+            if type(value) is int and 0 <= value <= 10**12:
+                self.metrics[name] = value
 
     def call(self, index: Any) -> dict:
         if index not in self.calls:
@@ -389,7 +400,7 @@ class _StreamState:
                 usage = data.get("message", {}).get("usage")
                 if isinstance(usage, dict):
                     # The start event's output count is provisional, not final usage.
-                    self.usage({"input_tokens": usage.get("input_tokens")})
+                    self.usage({key: usage.get(key) for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")})
             elif kind == "content_block_start":
                 block = data.get("content_block", {})
                 if block.get("type") == "text":
@@ -503,7 +514,7 @@ class Gateway:
             raise GatewayError("network", retryable=True) from None
 
     async def generate(self, key: str, model: str, protocol: str, messages: list[dict],
-                       max_tokens: int = 1024, tools: list | None = None, json_mode: bool = False) -> dict:
+                       max_tokens: int | None = 1024, tools: list | None = None, json_mode: bool = False) -> dict:
         state = _StreamState(time.perf_counter())
         try:
             payload = _build_payload(model, protocol, messages, max_tokens, tools, json_mode)

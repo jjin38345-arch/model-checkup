@@ -1,4 +1,4 @@
-# 模型体检台 · Model Checkup
+# 模型检测 · Model Checkup
 
 本地运行的大模型测试工具。填入 Base URL 和 API Key，一次跑完能力题、行为指纹、兼容性和测速，结果分项给出，不合成一个“IQ 分”。
 
@@ -6,9 +6,9 @@
 
 ## 功能
 
-- **常用四项一键测** —— 鹈鹕骑车动画、秦始皇复杂场景、ModelTrace 行为指纹、经典糖果题
+- **常用四项一键测** —— 鹈鹕骑车动画、秦始皇复杂场景、模型行为指纹、经典糖果题
 - **27 个测试项目** —— 推理、数学、幻觉、协议兼容、测速、SVG 绘图、看图、代码阅读、长上下文
-- **行为指纹** —— 内置 [ModelTrace](https://github.com/xqy2006/ModelTrace) 指纹库，判断接口背后可能是哪个模型；指纹库可在线更新、切换、导入导出
+- **行为指纹** —— 默认用 [Dubias](https://github.com/Ikaleio/dubias) 参考库（17 个模型家族、84 个模型），也可选 [ModelTrace](https://github.com/xqy2006/ModelTrace) 或两个都跑；多轮测试自动汇总一致率，可选分词器探测
 - **作品直接看** —— SVG 图片和 HTML 动画在报告里直接展示，可人工打分，也可让另一个模型当裁判
 - **失败一键重试** —— 只重跑失败的项目，已成功的不重复请求
 - **多模型对比** —— 同一份报告横向比较，支持导出 JSON / CSV
@@ -18,7 +18,7 @@
 
 ![开始测试](docs/images/start.png)
 
-<p align="center"><img src="docs/images/report.png" alt="体检报告：鹈鹕动画、行为指纹、糖果题" width="520"></p>
+<p align="center"><img src="docs/images/report.png" alt="检测报告：鹈鹕动画、行为指纹、糖果题" width="520"></p>
 
 ## 快速上手
 
@@ -40,12 +40,13 @@ docker compose up -d --build
 
 ## 声明
 
-- 测试结果仅供参考。指纹相似度不是模型身份认证，库里没有的模型会拒绝判断。
+- 测试结果仅供参考。指纹排名和置信度只在参考库内比较，不是模型身份认证；库里没有的模型也可能被归到“最像”的候选（ModelTrace 会直接拒判）。分词器一致也不能证明身份。
 - 测试题目会发送到你配置的模型服务，按该服务的规则计费。
 - 只监听本机地址，没有遥测；请勿直接暴露到公网。
 
 ## 致谢
 
+- [Ikaleio/dubias](https://github.com/Ikaleio/dubias)：默认指纹引擎、参考库与分词器探测算法（MIT）
 - [xqy2006/ModelTrace](https://github.com/xqy2006/ModelTrace)：行为指纹引擎与指纹库（MIT）
 - 功能设计参考了 CodexRadar、ModelTool、Hvoy AI，未使用其题库或检测算法
 

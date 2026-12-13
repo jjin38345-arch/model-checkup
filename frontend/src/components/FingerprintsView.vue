@@ -4,6 +4,7 @@ import { AlertCircle, ArrowDownToLine, CheckCircle2, Copy, Database, Fingerprint
 import type { FingerprintStatus, UpdateCheck } from '../types'
 import { api } from '../api'
 import { dateTime, errorMessage, number } from '../utils'
+import DubiasLibrary from './DubiasLibrary.vue'
 import ModalDialog from './ModalDialog.vue'
 
 const emit = defineEmits<{ notify: [message: string]; openSettings: [] }>()
@@ -104,7 +105,9 @@ onMounted(load)
 
 <template>
   <section class="view">
-    <header class="page-heading"><div><span class="eyebrow">FINGERPRINT LIBRARY</span><h1>指纹库</h1><p>在线检查与安装只在你点击确认后进行。</p></div><div class="button-row"><input ref="fileInput" class="visually-hidden" type="file" accept=".json,application/json" aria-label="选择离线指纹 JSON 文件" @change="chooseFile" /><button class="button" :disabled="busy || checking || loading" @click="fileInput?.click()"><Upload :size="16" />离线导入</button><button class="button primary" :disabled="checking || busy || loading" @click="checkUpdates"><LoaderCircle v-if="checking" class="spin" :size="16" /><RefreshCw v-else :size="16" />{{ checking ? '正在检查…' : '检查更新' }}</button></div></header>
+    <header class="page-heading"><div><span class="eyebrow">FINGERPRINT LIBRARY</span><h1>指纹库</h1><p>Dubias 和 ModelTrace 各有一套参考数据；在设置里选择测试用哪个。在线检查与安装只在你点击确认后进行。</p></div><div class="button-row"><input ref="fileInput" class="visually-hidden" type="file" accept=".json,application/json" aria-label="选择离线指纹 JSON 文件" @change="chooseFile" /><button class="button" :disabled="busy || checking || loading" @click="fileInput?.click()"><Upload :size="16" />导入 ModelTrace 离线包</button><button class="button primary" :disabled="checking || busy || loading" @click="checkUpdates"><LoaderCircle v-if="checking" class="spin" :size="16" /><RefreshCw v-else :size="16" />{{ checking ? '正在检查…' : '检查 ModelTrace 更新' }}</button></div></header>
+    <DubiasLibrary @notify="emit('notify', $event)" @open-settings="emit('openSettings')" />
+    <div class="modeltrace-heading"><h2>ModelTrace 指纹库</h2><p class="small muted">只含 GPT、Claude 两个家族；库外模型会拒绝归因。下面的「离线导入」「检查更新」只针对 ModelTrace。</p></div>
     <div v-if="error && !confirmation" class="alert error" role="alert">{{ error }}<button v-if="!data" class="text-button" @click="load">重试</button></div>
     <div v-if="loading && !data" class="panel empty-state"><LoaderCircle :size="25" class="spin" /><p>正在读取本地指纹数据…</p></div>
     <div v-if="check || checkError" class="update-check" :class="{ available: check?.status === 'available', 'check-failed': checkError || check?.status === 'error' }" :role="checkError || check?.status === 'error' ? 'alert' : 'status'">
@@ -141,6 +144,8 @@ onMounted(load)
 </template>
 
 <style scoped>
+.modeltrace-heading { margin: 8px 0 14px; padding-top: 20px; border-top: 1px solid var(--border); }
+.modeltrace-heading h2 { font-size: calc(16px * var(--font-scale, 1)); }
 .check-failed { border-color: var(--danger); background: var(--danger-soft); }
 .check-failed > svg, .check-failed strong { color: var(--danger); }
 .version-panel { margin-bottom: 18px; }

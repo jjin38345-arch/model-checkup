@@ -164,15 +164,24 @@ def _fetch(url: str, limit: int, *, accept: str = "application/vnd.github+json",
         raise _error("untrusted_url")
     if type(limit) is not int or not 0 < limit <= MAX_METADATA_BYTES:
         raise _error("response_size")
+    return _open(url, limit, headers={"Accept": accept, "User-Agent": "local-modeltrace-data/1",
+                                      "X-GitHub-Api-Version": "2022-11-28"}, network=network)
+
+
+def _open(url: str, limit: int, *, headers: dict, network=None, seconds: float = DOWNLOAD_SECONDS) -> bytes:
+    """Bounded HTTPS GET without redirects. Callers must allowlist ``url`` first."""
+    if type(url) is not str or not url.startswith("https://"):
+        raise _error("untrusted_url")
+    if type(limit) is not int or not 0 < limit <= 64 * 1024 * 1024:
+        raise _error("response_size")
     options = update_network_options(network)
     handlers = [_NoRedirect()]
     if options["mode"] == "direct":
         handlers.append(ProxyHandler({}))
     elif options["mode"] == "custom":
         handlers.append(_ExplicitProxyHandler({"http": options["url"], "https": options["url"]}))
-    request = Request(url, headers={"Accept": accept, "User-Agent": "local-modeltrace-data/1",
-                                    "X-GitHub-Api-Version": "2022-11-28"})
-    deadline = time.monotonic() + DOWNLOAD_SECONDS
+    request = Request(url, headers=headers)
+    deadline = time.monotonic() + seconds
     try:
         # Default HTTPSHandler performs normal certificate/hostname verification.
         # No auth handler, model key, GitHub credential, or global opener is used.
@@ -275,6 +284,45 @@ def _not_link(path: Path) -> None:
                 "Fingerprint storage does not allow reparse points")
 
 
+@contextmanager
+def file_lock(root: Path, thread_lock):
+    """Serialize threads, multiple store instances, and application processes (one lock file per root)."""
+    with thread_lock:
+        lock_path = root / ".update.lock"
+        _not_link(lock_path)
+        with lock_path.open("a+b") as handle:
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() == 0:
+                handle.write(b"0")
+                handle.flush()
+            deadline = time.monotonic() + 120
+            acquired = False
+            while not acquired:
+                try:
+                    handle.seek(0)
+                    if os.name == "nt":
+                        import msvcrt
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    acquired = True
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise FingerprintUpdateError("指纹库正被另一更新占用，请稍后重试")
+                    time.sleep(0.05)
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
 class FingerprintStore:
     def __init__(self, data_dir: Path, network_provider=None):
         if network_provider is not None and not callable(network_provider):
@@ -300,40 +348,8 @@ class FingerprintStore:
     @contextmanager
     def _locked(self):
         """Serialize threads, multiple store instances, and application processes."""
-        with self._thread_lock:
-            lock_path = self.root / ".update.lock"
-            _not_link(lock_path)
-            with lock_path.open("a+b") as handle:
-                handle.seek(0, os.SEEK_END)
-                if handle.tell() == 0:
-                    handle.write(b"0")
-                    handle.flush()
-                deadline = time.monotonic() + 120
-                acquired = False
-                while not acquired:
-                    try:
-                        handle.seek(0)
-                        if os.name == "nt":
-                            import msvcrt
-                            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                        else:
-                            import fcntl
-                            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        acquired = True
-                    except OSError:
-                        if time.monotonic() >= deadline:
-                            raise FingerprintUpdateError("指纹库正被另一更新占用，请稍后重试")
-                        time.sleep(0.05)
-                try:
-                    yield
-                finally:
-                    handle.seek(0)
-                    if os.name == "nt":
-                        import msvcrt
-                        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-                    else:
-                        import fcntl
-                        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        with file_lock(self.root, self._thread_lock):
+            yield
 
     @staticmethod
     def _read_bytes(path: Path, limit: int) -> bytes:

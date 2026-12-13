@@ -30,6 +30,12 @@ set "TEMP=%CD%\.tmp"
 if not exist ".tmp" mkdir ".tmp"
 
 echo 使用解释器：%PY%
+rem 0.3.0 adds zstandard (Dubias data updates); install it into .venv once if missing.
+"%PY%" -S -c "import zstandard" 2>nul
+if errorlevel 1 (
+  echo ==^> Installing new dependency: zstandard
+  "%PY%" -m pip install --disable-pip-version-check --no-deps --target "%CD%\.venv\Lib\site-packages" -c backend\constraints.txt zstandard || goto :fail
+)
 "%PY%" -S -c "import fastapi, PyInstaller, sys; print('依赖检查通过 Python', sys.version.split()[0])" || goto :fail
 
 echo.

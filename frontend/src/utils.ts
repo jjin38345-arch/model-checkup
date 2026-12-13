@@ -1,4 +1,4 @@
-import type { ResultStatus, RunStatus, TestResult } from './types'
+import type { FingerprintResult, ResultStatus, RunStatus, TestResult } from './types'
 
 export const runLabels: Record<RunStatus, string> = {
   queued: '排队中', running: '进行中', completed: '已完成', cancelled: '已取消', interrupted: '已中断',
@@ -45,27 +45,46 @@ export function percentage(value: number | null | undefined): string {
   if (!validRatio(value)) return '未提供'
   return value > 0 && value < 0.001 ? '<0.1%' : `${number(value * 100, 1)}%`
 }
+function sampleText(fp: FingerprintResult | null | undefined): string {
+  const count = metric(fp?.used_outputs) ? fp!.used_outputs! : null
+  const total = fp?.diagnostics?.length
+  return count === null ? '有效样本数未记录' : total ? `${count}/${total} 份样本有效` : `${count} 份有效样本`
+}
+/** 指纹结论：Dubias 给库内排名和置信度，ModelTrace 给匹配或拒判；两个都跑时以 Dubias 为主、附 ModelTrace。 */
+export function fingerprintOutcome(fp: FingerprintResult | null | undefined, reason = ''): ResultOutcome {
+  if (fp?.engine === 'both') {
+    const first = fingerprintOutcome(fp.dubias, '')
+    const second = fingerprintOutcome(fp.modeltrace, '')
+    return { title: `${first.title}；ModelTrace：${second.badge}`, detail: `Dubias：${first.detail}\nModelTrace：${second.title}。`, badge: first.badge, tone: first.tone }
+  }
+  const samples = sampleText(fp)
+  if (fp?.engine === 'dubias') {
+    if (fp.verdict === 'ranked') return {
+      title: fp.name ? `库内最像：${fp.name}` : '已排名，型号未记录',
+      detail: `${fp.family ? `${fp.family} 家族 · ` : ''}库内置信度 ${percentage(fp.probability)} · ${samples}；置信度只在参考库模型之间分配，不是身份证明。`, badge: '已排名', tone: 'good',
+    }
+    if (fp.verdict === 'partial') return { title: fp.name ? `部分排名：最像 ${fp.name}` : '部分排名', detail: `${samples}；三条回答都有效才给置信度。`, badge: '部分排名', tone: 'warning' }
+    if (fp.verdict === 'not_model') return { title: '不像语言模型的回答', detail: fp.reason || '相邻数字的变化方式不像语言模型，没有给出排名。', badge: '序列异常', tone: 'warning' }
+    if (fp.verdict === 'insufficient') return { title: '样本不足，无法判定', detail: `${samples}。${fp.reason || reason || '有效回答不足，不能排名。'}`, badge: '样本不足', tone: 'warning' }
+    return { title: '未记录指纹结论', detail: '这条记录缺少排名信息，可展开原始回答与请求记录核查。', badge: '数据缺失', tone: 'warning' }
+  }
+  if (fp?.verdict === 'matched') return {
+    title: fp.name ? `参考库匹配：${fp.name}` : '参考库已匹配，型号未记录',
+    detail: `分布相似度 ${percentage(fp.score)} · ${samples}；不等于模型身份认证。`, badge: '已匹配', tone: 'good',
+  }
+  if (fp?.verdict === 'unknown') {
+    const top = fp.candidates?.[0]
+    return { title: '未匹配到参考型号', detail: `${fp.reason || reason || '未通过参考库匹配阈值。'} ${samples}。${top ? `首位候选 ${top.name}（未被接受为匹配）。` : ''}`, badge: '未匹配', tone: 'warning' }
+  }
+  if (fp?.verdict === 'insufficient') return { title: '样本不足，无法判定', detail: `${samples}。${fp.reason || reason || '未获得足够的有效整数，不能进行归因。'}`, badge: '样本不足', tone: 'warning' }
+  return { title: '未记录指纹结论', detail: '这条记录缺少归因信息，可展开原始回答与请求记录核查。', badge: '数据缺失', tone: 'warning' }
+}
 export function resultOutcome(result: TestResult): ResultOutcome {
   const reason = result.reason || ''
   if (result.status === 'error') return { title: '请求失败', detail: reason || '没有获得可用响应，不计为答错。', badge: '请求错误', tone: 'bad' }
   if (result.status === 'unsupported') return { title: '不支持此测试', detail: reason || '该项为 N/A，不计零分。', badge: '不支持', tone: 'neutral' }
   if (result.status === 'cancelled') return { title: '已取消', detail: reason || '未形成完整结果。', badge: '已取消', tone: 'neutral' }
-  if (result.module === 'fingerprint') {
-    const fp = result.fingerprint
-    const count = metric(fp?.used_outputs) ? fp!.used_outputs! : null
-    const total = fp?.diagnostics?.length
-    const samples = count === null ? '有效样本数未记录' : total ? `${count}/${total} 份样本有效` : `${count} 份有效样本`
-    if (fp?.verdict === 'matched') return {
-      title: fp.name ? `参考库匹配：${fp.name}` : '参考库已匹配，型号未记录',
-      detail: `分布相似度 ${percentage(fp.score)} · ${samples}；不等于模型身份认证。`, badge: '已匹配', tone: 'good',
-    }
-    if (fp?.verdict === 'unknown') {
-      const top = fp.candidates?.[0]
-      return { title: '未匹配到参考型号', detail: `${fp.reason || reason || '未通过参考库匹配阈值。'} ${samples}。${top ? `首位候选 ${top.name}（未被接受为匹配）。` : ''}`, badge: '未匹配', tone: 'warning' }
-    }
-    if (fp?.verdict === 'insufficient') return { title: '样本不足，无法判定', detail: `${samples}。${fp.reason || reason || '未获得足够的有效整数，不能进行归因。'}`, badge: '样本不足', tone: 'warning' }
-    return { title: '未记录指纹结论', detail: '这条记录缺少归因信息，可展开原始回答与请求记录核查。', badge: '数据缺失', tone: 'warning' }
-  }
+  if (result.module === 'fingerprint') return fingerprintOutcome(result.fingerprint, reason)
   if (result.module === 'speed') {
     const m = result.metrics
     const details = [metric(m.first_text_ms) ? `首文本 ${number(m.first_text_ms, 1)} ms` : '首文本延迟未记录', metric(m.total_ms) ? `总耗时 ${number(m.total_ms / 1000, 2)} s` : '总耗时未记录']

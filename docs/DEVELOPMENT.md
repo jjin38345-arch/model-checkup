@@ -52,12 +52,20 @@ npm --prefix frontend run test
 
 ```
 backend/app/              FastAPI 服务：加密、协议适配、任务调度、评分、指纹更新
+backend/vendor/dubias/    锁定版本的 Dubias 评分代码、参考数据、分词器库；tokenizer.py 是分词器探测的 Python 移植
 backend/vendor/modeltrace/ 锁定版本的 ModelTrace 代码与数据（含许可与来源哈希）
 backend/tests/            模拟接口、安全边界、评分与完整流程测试
 frontend/                 Vue 3 + TypeScript 工作台
 packs/                    题库、题图及生成脚本
 scripts/                  打包、升级、发布脚本
 ```
+
+## 指纹引擎
+
+- 设置里选择 Dubias（默认）、ModelTrace 或两个都跑；每次测试开始时固定引擎和数据版本，补测时版本不同会拒绝。
+- Dubias 数据更新只下载 `bundle.json` 和检测器分片（jsDelivr → 国内镜像 → lm.ikale.io 依次尝试），校验 SHA-256 并跑离线自检后才启用；程序内置的版本随程序升级。
+- `backend/tests/dubias_conformance.json` 是上游 SDK 的一致性用例，换新的内置数据时要同步更新它和 `vendor/dubias/provenance.json`。
+- 分词器探测（可选）按上游算法自适应挑选测试文本，只读接口返回的输入 token 数，结果只作参考、不影响排名。
 
 ## 安全设计
 

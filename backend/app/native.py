@@ -515,7 +515,7 @@ def _message_box(text: str, *, error: bool = False) -> None:
         return
     try:
         import ctypes
-        ctypes.windll.user32.MessageBoxW(None, text, "模型体检台", 0x10 if error else 0x40)
+        ctypes.windll.user32.MessageBoxW(None, text, "模型检测", 0x10 if error else 0x40)
     except Exception:
         pass
 
@@ -533,7 +533,7 @@ def _open_existing(data_dir: Path, no_browser: bool) -> int:
                 return 0
         except Exception:
             pass
-    message = f"模型体检台已经在运行{('：' + url) if url else ''}。\n请在浏览器中打开该地址；退出请用网页「设置 → 服务端口 → 退出程序」。"
+    message = f"模型检测已经在运行{('：' + url) if url else ''}。\n请在浏览器中打开该地址；退出请用网页「设置 → 服务端口 → 退出程序」。"
     if WINDOWED:
         _message_box(message)
     else:
@@ -590,7 +590,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         print(f"[错误] {exc}\n程序已退出，不会打开未经本实例确认的服务。数据目录：{data_dir}", file=sys.stderr, flush=True)
         if WINDOWED:
-            _message_box(f"模型体检台启动失败或意外停止：\n\n{exc}\n\n日志：{log_path or data_dir}", error=True)
+            _message_box(f"模型检测启动失败或意外停止：\n\n{exc}\n\n日志：{log_path or data_dir}", error=True)
         return 1
     finally:
         control.close()

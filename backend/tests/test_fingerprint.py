@@ -62,7 +62,7 @@ def store(tmp_path):
 
 @pytest.fixture
 def engine(tmp_path):
-    return FingerprintEngine(tmp_path)
+    return FingerprintEngine(tmp_path, mode_provider=lambda: {"engine": "modeltrace"})
 
 
 def encoded_bank(bank):
@@ -402,7 +402,7 @@ def test_constructor_does_not_replace_corrupted_pointer(store):
 def test_no_network_is_used_by_engine_or_import(tmp_path, raw_bank, monkeypatch):
     forbidden = Mock(side_effect=AssertionError("no network permitted"))
     monkeypatch.setattr(updates, "_fetch", forbidden)
-    engine = FingerprintEngine(tmp_path)
+    engine = FingerprintEngine(tmp_path, mode_provider=lambda: {"engine": "modeltrace"})
     engine.classify(REFERENCE_OUTPUTS, engine.snapshot())
     engine.store.import_bundle(make_bundle(raw_bank))
     forbidden.assert_not_called()

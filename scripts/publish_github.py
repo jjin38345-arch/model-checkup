@@ -12,14 +12,14 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DESCRIPTION = "本地运行的大模型体检工具：能力题、行为指纹、兼容性、测速"
+DESCRIPTION = "本地运行的大模型检测工具：能力题、行为指纹、兼容性、测速"
 FORBIDDEN = re.compile(
     r"^(data|\.data|release|backups|\.tmp|\.venv)/|(^|/)(node_modules|__pycache__|\.pytest_cache)/|^frontend/dist/"
     r"|(^|/)\.env$|\.(sqlite3|sqlite3-wal|sqlite3-shm|zip|log|pyc)$|(^|/)native\.(json|lock)$")
 SECRET = re.compile(r"sk-(?:proj-)?[A-Za-z0-9]{32,}|gh[pousr]_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY")
 # 拼接写法，避免本文件自己命中
 PERSONAL = re.compile("Admini" + "strator|[A-Z]:[\\\\/]+Users[\\\\/]|/mnt/[a-z]/Ag" + "ent|D:[\\\\/]+Ag" + "ent", re.I)
-SKIP_SCAN = ("backend/vendor/modeltrace/data/",)
+SKIP_SCAN = ("backend/vendor/modeltrace/data/", "backend/vendor/dubias/data/", "backend/tests/dubias_conformance.json")
 
 
 def run(*args, check=True, show=False):
