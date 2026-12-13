@@ -12,7 +12,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DESCRIPTION = "本地运行的大模型检测工具：能力题、行为指纹、兼容性、测速"
+DESCRIPTION = "本地运行的大模型检测工具：能力题、兼容性、测速，行为指纹可识别 GPT、Claude、Gemini、Grok、DeepSeek、Qwen、GLM、Kimi 等 17 个家族 84 个模型"
 FORBIDDEN = re.compile(
     r"^(data|\.data|release|backups|\.tmp|\.venv)/|(^|/)(node_modules|__pycache__|\.pytest_cache)/|^frontend/dist/"
     r"|(^|/)\.env$|\.(sqlite3|sqlite3-wal|sqlite3-shm|zip|log|pyc)$|(^|/)native\.(json|lock)$")
