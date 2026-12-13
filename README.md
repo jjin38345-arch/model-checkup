@@ -52,9 +52,9 @@
 
 ![开始测试：常用四项、连接与模型、本次检测预览](docs/images/start.png)
 
-**检测结果**：概览、逐题结果、动画作品直接播放、指纹候选与逐样本诊断
+**检测结果**：概览、逐题结果、动画作品直接播放、专用检测结论、Dubias 指纹候选与逐样本诊断
 
-<p align="center"><img src="docs/images/report.png" alt="检测结果：鹈鹕动画、行为指纹、糖果题" width="560"></p>
+<p align="center"><img src="docs/images/report.png" alt="检测结果：鹈鹕动画、糖果题、gpt-6.3-astra专用检测、Dubias 行为指纹" width="560"></p>
 
 ## 快速上手
 
