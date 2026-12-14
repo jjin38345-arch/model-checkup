@@ -13,10 +13,10 @@ const timeoutCase = ref<{ id: string; title: string; defaultMinutes: number } | 
 const timeoutMinutes = ref<number | ''>('')
 const timeoutBusy = ref(false)
 const timeoutError = ref('')
-function openTimeout(test: { id: string; displayName: string; timeout_seconds?: number; default_timeout_seconds?: number }) {
+function openTimeout(test: { id: string; title: string; displayName?: string; timeout_seconds?: number; default_timeout_seconds?: number }) {
   const current = Math.round((test.timeout_seconds ?? 0) / 60)
   timeoutMinutes.value = current
-  timeoutCase.value = { id: test.id, title: test.displayName, defaultMinutes: Math.round((test.default_timeout_seconds ?? test.timeout_seconds ?? 0) / 60) }
+  timeoutCase.value = { id: test.id, title: test.displayName ?? test.title, defaultMinutes: Math.round((test.default_timeout_seconds ?? test.timeout_seconds ?? 0) / 60) }
   timeoutError.value = ''
 }
 async function saveTimeout(reset = false) {
@@ -61,7 +61,6 @@ const pending = ref<RunConfig | null>(null)
 const confirmed = ref(false)
 const commonDefinitions = [
   { id: 'svg.pelican', name: '鹈鹕动画' },
-  { id: 'svg.qinshihuang', name: '秦始皇' },
   { id: 'fingerprint.modeltrace', name: '模型指纹' },
   { id: 'ability.candy', name: '经典糖果' },
   { id: 'compatibility.degrade', name: 'gpt-6.3-astra专用检测' },
@@ -179,7 +178,7 @@ async function start() {
             <div v-else-if="!catalog" class="inline-empty"><Info :size="22" /><div><strong>测试目录暂不可用</strong><p>请确认本地服务已启动。</p></div><button class="button" @click="emit('retry')">重新加载</button></div>
             <template v-else>
               <div class="selection-actions catalog-actions"><span>{{ otherModules.length }} 个分类 · {{ otherModules.reduce((total, module) => total + moduleCases(module.id).length, 0) }} 项</span><button class="text-button muted push-right" :disabled="!caseIds.length" @click="caseIds = []">清空选择</button></div>
-              <div class="module-grid"><details v-for="module in otherModules" :key="module.id" class="module-card"><summary><input type="checkbox" :aria-label="`选择其他测试中的${module.name}全部项目`" :checked="moduleSelected(module.id) === moduleCases(module.id).length" :indeterminate="moduleSelected(module.id) > 0 && moduleSelected(module.id) < moduleCases(module.id).length" @click.stop @change="toggleModule(module.id)" /><span>{{ module.name }}</span><span class="module-count">{{ moduleSelected(module.id) }}/{{ moduleCases(module.id).length }}</span><ChevronDown :size="14" /></summary><p v-if="module.description !== module.name" class="module-description">{{ module.description }}</p><div class="case-list"><label v-for="test in moduleCases(module.id)" :key="test.id" class="case-option"><input v-model="caseIds" type="checkbox" :value="test.id" /><span><span class="case-title">{{ test.title }}<span v-if="test.manual" class="micro-tag">人工</span><span v-if="test.requires_vision" class="micro-tag">视觉</span><span v-if="test.edited" class="micro-tag edited-tag">已修改</span><button v-if="test.editable" type="button" class="micro-tag edit-tag" :aria-label="`编辑题目：${test.title}`" @click.prevent.stop="editingCase = test.id"><PencilLine :size="11" />编辑</button></span><span v-if="test.description && test.description !== test.title" class="case-description">{{ test.description }}</span></span></label></div></details></div>
+              <div class="module-grid"><details v-for="module in otherModules" :key="module.id" class="module-card"><summary><input type="checkbox" :aria-label="`选择其他测试中的${module.name}全部项目`" :checked="moduleSelected(module.id) === moduleCases(module.id).length" :indeterminate="moduleSelected(module.id) > 0 && moduleSelected(module.id) < moduleCases(module.id).length" @click.stop @change="toggleModule(module.id)" /><span>{{ module.name }}</span><span class="module-count">{{ moduleSelected(module.id) }}/{{ moduleCases(module.id).length }}</span><ChevronDown :size="14" /></summary><p v-if="module.description !== module.name" class="module-description">{{ module.description }}</p><div class="case-list"><label v-for="test in moduleCases(module.id)" :key="test.id" class="case-option"><input v-model="caseIds" type="checkbox" :value="test.id" /><span><span class="case-title">{{ test.title }}<span v-if="test.manual" class="micro-tag">人工</span><span v-if="test.requires_vision" class="micro-tag">视觉</span><span v-if="test.edited" class="micro-tag edited-tag">已修改</span><button v-if="test.editable" type="button" class="micro-tag edit-tag" :aria-label="`编辑题目：${test.title}`" @click.prevent.stop="editingCase = test.id"><PencilLine :size="11" />编辑</button><button v-if="test.timeout_seconds" type="button" class="micro-tag edit-tag" :class="{ 'edited-tag': test.timeout_edited }" title="单次请求最长等待时间，点击修改" @click.prevent.stop="openTimeout(test)"><Clock3 :size="11" />最长等 {{ Math.round(test.timeout_seconds / 60) }} 分钟</button></span><span v-if="test.description && test.description !== test.title" class="case-description">{{ test.description }}</span></span></label></div></details></div>
               <p v-if="!otherModules.length" class="small muted">暂无其他测试。</p>
               <p class="field-hint footnote"><CircleHelp :size="14" />N/A 表示接口或模型不支持该项测试。</p>
             </template>
