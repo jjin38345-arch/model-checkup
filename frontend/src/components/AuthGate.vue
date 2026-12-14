@@ -3,13 +3,15 @@ import { computed, ref } from 'vue'
 import { ArrowRight, Check, KeyRound, LockKeyhole, ShieldCheck, Terminal, LoaderCircle } from 'lucide-vue-next'
 import { api } from '../api'
 import { errorMessage } from '../utils'
+import PasswordRules from './PasswordRules.vue'
 const props = defineProps<{ configured: boolean }>()
 const emit = defineEmits<{ unlocked: [] }>()
 const password = ref('')
 const confirm = ref('')
 const busy = ref(false)
 const error = ref('')
-const canSubmit = computed(() => !busy.value && password.value.length >= (props.configured ? 1 : 12) && (props.configured || password.value === confirm.value))
+const strongEnough = (v: string) => v.length >= 12 && /[A-Za-z]/.test(v) && /[0-9]/.test(v)
+const canSubmit = computed(() => !busy.value && (props.configured ? password.value.length >= 1 : strongEnough(password.value) && password.value === confirm.value))
 async function submit() {
   if (!canSubmit.value) return
   busy.value = true
@@ -42,7 +44,8 @@ async function submit() {
       <p class="muted">{{ configured ? '输入独立口令，继续你的模型评估。' : '首次使用，先设置一个只属于此工作台的口令。' }}</p>
       <form @submit.prevent="submit">
         <label for="vault-password">{{ configured ? '独立口令' : '设置独立口令' }}</label>
-        <input id="vault-password" v-model="password" type="password" :autocomplete="configured ? 'current-password' : 'new-password'" :minlength="configured ? 1 : 12" maxlength="128" :placeholder="configured ? '输入保险箱口令' : '至少 12 个字符，建议使用长口令'" required :disabled="busy" autofocus />
+        <input id="vault-password" v-model="password" type="password" :autocomplete="configured ? 'current-password' : 'new-password'" :minlength="configured ? 1 : 12" maxlength="128" :placeholder="configured ? '输入保险箱口令' : '至少 12 位，包含字母和数字'" required :disabled="busy" autofocus />
+        <PasswordRules v-if="!configured" :value="password" />
         <template v-if="!configured">
           <label for="vault-confirm">确认口令</label>
           <input id="vault-confirm" v-model="confirm" type="password" autocomplete="new-password" placeholder="再次输入口令" maxlength="128" required :disabled="busy" />

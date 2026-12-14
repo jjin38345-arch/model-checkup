@@ -6,7 +6,7 @@ export interface TestModule { id: string; name: string; description: string }
 export interface TestCase {
   id: string; title: string; module: string; description: string
   estimated_input_tokens: number; max_output_tokens: number
-  manual?: boolean; requires_vision?: boolean; timeout_seconds?: number; editable?: boolean; edited?: boolean; title_edited?: boolean
+  manual?: boolean; requires_vision?: boolean; timeout_seconds?: number; editable?: boolean; edited?: boolean; title_edited?: boolean; timeout_edited?: boolean; default_timeout_seconds?: number
 }
 export interface CaseEdit {
   id: string; title: string; scorer: string; edited: boolean; prompt: string; expected: unknown

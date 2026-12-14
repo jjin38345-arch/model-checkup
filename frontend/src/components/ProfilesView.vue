@@ -16,6 +16,8 @@ const key = ref('')
 const baseUrl = ref('')
 const protocol = ref<Protocol>('chat')
 const removing = ref<Profile | null>(null)
+// 浏览器会把保存过的密码自动填进密码框；先设为只读、获得焦点再解除，就不会被自动填入
+const keyLocked = ref(true)
 const baseUrlError = computed(() => {
   const value = baseUrl.value.trim()
   if (!value) return ''
@@ -28,8 +30,8 @@ const baseUrlError = computed(() => {
 })
 const canAdd = computed(() => name.value.trim().length > 0 && name.value.trim().length <= 48 && !/[\x00-\x1f\x7f]/.test(name.value) && (editing.value && !key.value.trim() || key.value.trim().length >= 8) && baseUrl.value.trim().length > 0 && !baseUrlError.value)
 function closeAdd() { if (busy.value) return; adding.value = false; editing.value = null; key.value = ''; name.value = ''; baseUrl.value = ''; error.value = '' }
-function openAdd() { editing.value = null; name.value = ''; baseUrl.value = ''; key.value = ''; protocol.value = 'chat'; error.value = ''; adding.value = true }
-function openEdit(profile: Profile) { editing.value = profile; name.value = profile.name; baseUrl.value = profile.base_url; protocol.value = profile.protocol; key.value = ''; error.value = ''; adding.value = true }
+function openAdd() { editing.value = null; name.value = ''; baseUrl.value = ''; key.value = ''; protocol.value = 'chat'; error.value = ''; keyLocked.value = true; adding.value = true }
+function openEdit(profile: Profile) { editing.value = profile; name.value = profile.name; baseUrl.value = profile.base_url; protocol.value = profile.protocol; key.value = ''; error.value = ''; keyLocked.value = true; adding.value = true }
 async function save() {
   if (!canAdd.value || busy.value) return
   busy.value = true; error.value = ''
@@ -68,7 +70,7 @@ onBeforeUnmount(() => { key.value = ''; baseUrl.value = '' })
     <ModalDialog v-if="adding" :title="editing ? '编辑 API 密钥' : '添加 API 密钥'" :busy="busy" @close="closeAdd">
       <p class="muted modal-intro">{{ editing ? '可修改名称、服务地址和协议。API 密钥留空则保留原值；填写新密钥将替换原值，不会回显当前完整密钥。' : '每把密钥使用独立的服务地址，无需选择预设厂商。保存后不会再次显示完整密钥；仅在你点击「获取模型」时连接服务读取模型列表。' }}</p>
       <form id="profile-form" class="stack-form" @submit.prevent="save">
-        <label for="profile-name">密钥名称 <span class="optional">最多 48 字</span></label><input id="profile-name" v-model="name" maxlength="48" placeholder="例如：日常评测 / 备用账户" required autofocus :disabled="busy" />
+        <label for="profile-name">密钥名称 <span class="optional">最多 48 字</span></label><input id="profile-name" v-model="name" name="model-checkup-key-name" autocomplete="off" data-lpignore="true" maxlength="48" placeholder="例如：日常评测 / 备用账户" required autofocus :disabled="busy" />
         <label for="profile-base-url">Base URL <span class="optional">必填 · 模型服务地址</span></label>
         <input id="profile-base-url" v-model="baseUrl" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://api.example.com/v1" required :disabled="busy" :aria-invalid="!!baseUrlError" :aria-describedby="`profile-url-hint profile-http-hint profile-docker-hint${baseUrlError ? ' profile-url-error' : ''}`" />
         <p id="profile-url-hint" class="field-hint">填写服务基础地址，而非具体模型调用路径；后端会统一规范化末尾的 /v1。</p>
@@ -76,7 +78,7 @@ onBeforeUnmount(() => { key.value = ''; baseUrl.value = '' })
         <p id="profile-docker-hint" class="field-hint">Docker 访问宿主机服务请使用 host.docker.internal；容器内的 localhost 指向容器自身，不是宿主机。</p>
         <p v-if="baseUrlError" id="profile-url-error" class="field-error" role="alert">{{ baseUrlError }}</p>
         <label for="profile-protocol">调用协议</label><select id="profile-protocol" v-model="protocol" :disabled="busy"><option value="chat">Chat Completions</option><option value="responses">Responses</option><option value="messages">Messages</option></select>
-        <label for="profile-key">API 密钥</label><input id="profile-key" v-model="key" type="password" autocomplete="off" spellcheck="false" maxlength="4096" :minlength="editing && !key.trim() ? undefined : 8" :placeholder="editing ? '留空保留当前密钥，或输入新的密钥' : '粘贴你的 API 密钥'" :required="!editing" :disabled="busy" />
+        <label for="profile-key">API 密钥</label><input id="profile-key" v-model="key" type="password" name="model-checkup-api-key" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" :readonly="keyLocked" @focus="keyLocked = false" spellcheck="false" maxlength="4096" :minlength="editing && !key.trim() ? undefined : 8" :placeholder="editing ? '留空保留当前密钥，或输入新的密钥' : '粘贴你的 API 密钥'" :required="!editing" :disabled="busy" />
         <p class="field-hint">提交后立即清空输入。请勿填写账号密码或本地保险箱口令。</p>
         <div v-if="error" class="alert error" role="alert">{{ error }}</div>
       </form>

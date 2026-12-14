@@ -98,6 +98,10 @@ class DeleteRunsBody(BaseModel):
         return value
 
 
+class TimeoutBody(BaseModel):
+    minutes: int | None = Field(default=None, ge=1, le=120)
+
+
 class UpdateBody(BaseModel):
     commit: str = Field(pattern=r"^[0-9a-f]{40}$")
 
@@ -238,7 +242,7 @@ def create_app(settings: Settings | None = None, gateway=None):
 
     @app.get("/api/status")
     async def status(request: Request):
-        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.3.5"}
+        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.3.6"}
 
     @app.post("/api/vault/setup")
     async def setup(body: PasswordBody):
@@ -390,6 +394,12 @@ def create_app(settings: Settings | None = None, gateway=None):
         # 测试运行中逐题读取题目，改题会让同一份报告混用新旧题面，所以要求空闲。
         require_idle()
         return packs.save_override(case_id, body.prompt, body.expected, body.title)
+
+    @app.put("/api/cases/{case_id}/timeout")
+    async def set_case_timeout(case_id: str, body: TimeoutBody, current=Depends(session)):
+        # minutes 为空或等于默认值即恢复默认
+        require_idle()
+        return packs.set_timeout(case_id, body.minutes)
 
     @app.delete("/api/cases/{case_id}/edit")
     async def reset_case_edit(case_id: str, current=Depends(session)):

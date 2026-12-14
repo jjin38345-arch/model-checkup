@@ -78,6 +78,7 @@ export const api = {
   importFingerprints: (body: Record<string, unknown>) => request<FingerprintStatus>('/fingerprints/import', 'POST', body),
   caseEditor: (id: string) => request<CaseEdit>(`/cases/${segment(id)}/edit`),
   saveCaseEdit: (id: string, body: { title?: string; prompt: string; expected: unknown }) => request<CaseEdit>(`/cases/${segment(id)}/edit`, 'PUT', body),
+  setCaseTimeout: (id: string, minutes: number | null) => request<{ id: string; timeout_seconds: number; default_seconds: number; timeout_edited: boolean }>(`/cases/${segment(id)}/timeout`, 'PUT', { minutes }),
   resetCaseEdit: (id: string) => request<CaseEdit>(`/cases/${segment(id)}/edit`, 'DELETE'),
   dubias: () => request<FingerprintStatus>('/fingerprints/dubias'),
   checkDubias: () => request<DubiasCheck>('/fingerprints/dubias/check', 'POST', {}, false, 100000),

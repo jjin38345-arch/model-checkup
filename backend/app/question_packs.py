@@ -115,7 +115,33 @@ class QuestionPacks:
     def overrides(self):
         return self.storage.meta("case_overrides") or {}
 
+    # ----- per-question wait time (slow artwork questions)
+    def timeouts(self):
+        return self.storage.meta("case_timeouts") or {}
+
+    def set_timeout(self, case_id, minutes):
+        try:
+            base = self._base_case(case_id)
+        except (KeyError, ValueError):
+            raise ValueError("题目不存在") from None
+        if not base.get("timeout_seconds"):
+            raise ValueError("这道题使用默认等待时间，不能单独设置")
+        timeouts = self.timeouts()
+        if minutes is None or minutes * 60 == base["timeout_seconds"]:
+            timeouts.pop(case_id, None)
+        else:
+            if isinstance(minutes, bool) or not isinstance(minutes, int) or not 1 <= minutes <= 120:
+                raise ValueError("最长等待时间须为 1 至 120 分钟的整数")
+            timeouts[case_id] = minutes * 60
+        self.storage.set_meta("case_timeouts", timeouts)
+        case = self._apply(copy.deepcopy(base))
+        return {"id": case_id, "timeout_seconds": case["timeout_seconds"], "default_seconds": base["timeout_seconds"],
+                "timeout_edited": bool(case.get("timeout_edited"))}
+
     def _apply(self, case, overrides=None):
+        if case.get("timeout_seconds") and case["id"] in (seconds := self.timeouts()):
+            case = copy.deepcopy(case)
+            case.update(default_timeout_seconds=case["timeout_seconds"], timeout_seconds=seconds[case["id"]], timeout_edited=True)
         edit = (self.overrides() if overrides is None else overrides).get(case["id"])
         case["editable"] = editable(case)
         if not edit or not case["editable"]:
@@ -208,7 +234,7 @@ class QuestionPacks:
 
     def public(self):
         catalog = self.catalog()
-        allowed = {"id", "title", "module", "description", "estimated_input_tokens", "max_output_tokens", "manual", "requires_vision", "timeout_seconds", "editable", "edited", "title_edited"}
+        allowed = {"id", "title", "module", "description", "estimated_input_tokens", "max_output_tokens", "manual", "requires_vision", "timeout_seconds", "editable", "edited", "title_edited", "timeout_edited", "default_timeout_seconds"}
         catalog["cases"] = [{k: v for k, v in case.items() if k in allowed} for case in catalog["cases"]]
         return catalog
 

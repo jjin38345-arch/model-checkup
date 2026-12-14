@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ArrowRight, Check, ChevronDown, CircleHelp, FlaskConical, Gauge, Info, KeyRound, Layers3, LoaderCircle, PencilLine, Plus, Search, ShieldCheck, Sparkles, Wallet } from 'lucide-vue-next'
+import { ArrowRight, Check, ChevronDown, CircleHelp, Clock3, FlaskConical, Gauge, Info, KeyRound, Layers3, LoaderCircle, PencilLine, Plus, Search, ShieldCheck, Sparkles, Wallet } from 'lucide-vue-next'
 import type { Catalog, Model, Preview, Profile, RunConfig } from '../types'
 import { api } from '../api'
 import { errorMessage, number } from '../utils'
@@ -9,6 +9,30 @@ import ModalDialog from './ModalDialog.vue'
 const props = defineProps<{ profiles: Profile[]; catalog: Catalog | null; loading: boolean }>()
 const emit = defineEmits<{ manageKeys: []; started: [id: string]; retry: []; catalogChanged: []; notify: [message: string] }>()
 const editingCase = ref('')
+const timeoutCase = ref<{ id: string; title: string; defaultMinutes: number } | null>(null)
+const timeoutMinutes = ref<number | ''>('')
+const timeoutBusy = ref(false)
+const timeoutError = ref('')
+function openTimeout(test: { id: string; displayName: string; timeout_seconds?: number; default_timeout_seconds?: number }) {
+  const current = Math.round((test.timeout_seconds ?? 0) / 60)
+  timeoutMinutes.value = current
+  timeoutCase.value = { id: test.id, title: test.displayName, defaultMinutes: Math.round((test.default_timeout_seconds ?? test.timeout_seconds ?? 0) / 60) }
+  timeoutError.value = ''
+}
+async function saveTimeout(reset = false) {
+  const item = timeoutCase.value
+  if (!item || timeoutBusy.value) return
+  // 输入框清空时是空字符串，按无效处理（NaN 通不过整数检查）
+  const minutes: number | null = reset ? null : typeof timeoutMinutes.value === 'number' ? timeoutMinutes.value : NaN
+  if (minutes !== null && (!Number.isInteger(minutes) || minutes < 1 || minutes > 120)) { timeoutError.value = '请输入 1 到 120 之间的整数分钟。'; return }
+  timeoutBusy.value = true; timeoutError.value = ''
+  try {
+    const saved = await api.setCaseTimeout(item.id, minutes)
+    timeoutCase.value = null
+    caseSaved(saved.timeout_edited ? `已把「${item.title}」的最长等待改为 ${Math.round(saved.timeout_seconds / 60)} 分钟。` : `「${item.title}」已恢复默认等待时间。`)
+  } catch (e) { timeoutError.value = errorMessage(e) }
+  finally { timeoutBusy.value = false }
+}
 function caseSaved(message: string) { emit('notify', message); emit('catalogChanged') }
 const profileId = ref('')
 const models = ref<Model[]>([])
@@ -124,7 +148,7 @@ async function start() {
       <div class="common-grid">
         <label v-for="test in commonCases" :key="test.id" class="common-test case-option" :class="{ selected: caseIds.includes(test.id) }">
           <input v-model="caseIds" type="checkbox" :value="test.id" />
-          <span><span class="common-title">{{ test.displayName }}</span><span v-if="test.description && test.description !== test.displayName && test.description !== test.title" class="case-description">{{ test.description }}</span><span v-if="test.manual || test.requires_vision || test.timeout_seconds || test.editable" class="common-tags"><span v-if="test.edited" class="micro-tag edited-tag">已修改</span><button v-if="test.editable" type="button" class="micro-tag edit-tag" @click.prevent.stop="editingCase = test.id"><PencilLine :size="11" />编辑题目</button><span v-if="test.manual" class="micro-tag">人工评审</span><span v-if="test.requires_vision" class="micro-tag">需要视觉</span><span v-if="test.timeout_seconds" class="micro-tag" :title="`生成很慢，单次请求最长等待 ${Math.round(test.timeout_seconds / 60)} 分钟`">最长等 {{ Math.round(test.timeout_seconds / 60) }} 分钟</span></span></span>
+          <span><span class="common-title">{{ test.displayName }}</span><span v-if="test.description && test.description !== test.displayName && test.description !== test.title" class="case-description">{{ test.description }}</span><span v-if="test.manual || test.requires_vision || test.timeout_seconds || test.editable" class="common-tags"><span v-if="test.edited" class="micro-tag edited-tag">已修改</span><button v-if="test.editable" type="button" class="micro-tag edit-tag" @click.prevent.stop="editingCase = test.id"><PencilLine :size="11" />编辑题目</button><span v-if="test.manual" class="micro-tag">人工评审</span><span v-if="test.requires_vision" class="micro-tag">需要视觉</span><button v-if="test.timeout_seconds" type="button" class="micro-tag edit-tag" :class="{ 'edited-tag': test.timeout_edited }" :title="`单次请求最长等待时间，点击修改${test.timeout_edited ? `（默认 ${Math.round((test.default_timeout_seconds ?? 0) / 60)} 分钟）` : ''}`" @click.prevent.stop="openTimeout(test)"><Clock3 :size="11" />最长等 {{ Math.round(test.timeout_seconds / 60) }} 分钟</button></span></span>
         </label>
       </div>
     </section>
@@ -185,6 +209,19 @@ async function start() {
       <template #footer><button class="button" :disabled="starting" @click="preview = null; pending = null; error = ''">返回调整</button><button class="button primary" :disabled="!confirmed || starting" @click="start"><LoaderCircle v-if="starting" :size="16" class="spin" /><FlaskConical v-else :size="16" />{{ starting ? '正在创建…' : '确认开始测试' }}</button></template>
     </ModalDialog>
     <CaseEditor v-if="editingCase" :case-id="editingCase" @close="editingCase = ''" @saved="caseSaved" />
+    <ModalDialog v-if="timeoutCase" :title="`最长等待时间：${timeoutCase.title}`" :busy="timeoutBusy" @close="timeoutCase = null">
+      <form class="stack-form" @submit.prevent="saveTimeout()">
+        <label for="timeout-minutes">单次请求最长等待（分钟）</label>
+        <input id="timeout-minutes" v-model.number="timeoutMinutes" type="number" min="1" max="120" step="1" :disabled="timeoutBusy" autofocus />
+        <p class="field-hint">默认 {{ timeoutCase.defaultMinutes }} 分钟，可设 1–120 分钟。高推理强度生成很慢，设太短会被提前判为超时；超时后不会自动重发。只影响之后的测试。</p>
+      </form>
+      <div v-if="timeoutError" class="alert error" role="alert">{{ timeoutError }}</div>
+      <template #footer>
+        <button type="button" class="button push-left" :disabled="timeoutBusy" @click="saveTimeout(true)">恢复默认</button>
+        <button type="button" class="button" :disabled="timeoutBusy" @click="timeoutCase = null">取消</button>
+        <button type="button" class="button primary" :disabled="timeoutBusy" @click="saveTimeout()"><LoaderCircle v-if="timeoutBusy" :size="15" class="spin" />保存</button>
+      </template>
+    </ModalDialog>
   </section>
 </template>
 
@@ -192,6 +229,7 @@ async function start() {
 .edit-tag { display: inline-flex; align-items: center; gap: 3px; border: 1px solid var(--primary); color: var(--primary-text); background: transparent; cursor: pointer; font-family: inherit; }
 .edit-tag:hover { background: var(--primary-soft); }
 .edited-tag { border-color: var(--warning); color: var(--warning); }
+.push-left { margin-right: auto; }
 .common-tests { margin-bottom: 20px; }
 .common-tests .panel-heading { flex-wrap: wrap; }
 .common-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 16px 20px 20px; }

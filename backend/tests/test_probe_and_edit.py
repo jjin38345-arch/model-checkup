@@ -151,3 +151,28 @@ def test_edit_astra_probe_target_and_effort(tmp_path):
         assert client.get("/api/cases/compatibility.degrade/edit").json()["edited"] is False
     finally:
         client.__exit__(None, None, None)
+
+
+def test_custom_wait_time(tmp_path):
+    gateway = ProbeGateway(False)
+    client, headers, profile = start(tmp_path, gateway, "m")
+    try:
+        packs = client.app.state.runner.get_case.__self__
+        assert client.put("/api/cases/svg.qinshihuang/timeout", json={"minutes": 90}).status_code == 403
+        for bad in (0, 121):
+            assert client.put("/api/cases/svg.qinshihuang/timeout", headers=headers, json={"minutes": bad}).status_code == 422
+        assert client.put("/api/cases/ability.sets/timeout", headers=headers, json={"minutes": 5}).status_code == 400
+        saved = client.put("/api/cases/svg.qinshihuang/timeout", headers=headers, json={"minutes": 90}).json()
+        assert saved == {"id": "svg.qinshihuang", "timeout_seconds": 5400, "default_seconds": 3600, "timeout_edited": True}
+        assert packs.case("svg.qinshihuang")["timeout_seconds"] == 5400
+        listed = next(c for c in client.get("/api/catalog").json()["cases"] if c["id"] == "svg.qinshihuang")
+        assert listed["timeout_seconds"] == 5400 and listed["timeout_edited"] and listed["default_timeout_seconds"] == 3600
+        # 糖果题同时有改题和自定义等待时间，两者互不影响
+        client.put("/api/cases/ability.candy/timeout", headers=headers, json={"minutes": 5})
+        client.put("/api/cases/ability.candy/edit", headers=headers, json={"prompt": "新题面", "expected": 3})
+        candy = packs.case("ability.candy")
+        assert candy["timeout_seconds"] == 300 and candy["expected"] == 3
+        assert client.put("/api/cases/svg.qinshihuang/timeout", headers=headers, json={"minutes": None}).json()["timeout_seconds"] == 3600
+        assert client.put("/api/cases/ability.candy/timeout", headers=headers, json={"minutes": 15}).json()["timeout_edited"] is False
+    finally:
+        client.__exit__(None, None, None)

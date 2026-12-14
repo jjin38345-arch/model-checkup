@@ -5,6 +5,7 @@ import { api } from '../api'
 import type { AppPreferences, QuestionPack, RuntimeInfo } from '../types'
 import { errorMessage } from '../utils'
 import ModalDialog from './ModalDialog.vue'
+import PasswordRules from './PasswordRules.vue'
 
 const emit = defineEmits<{
   settingsSaved: [preferences: AppPreferences]
@@ -39,7 +40,7 @@ const targetPack = ref<QuestionPack | null>(null)
 const fontChanged = computed(() => preferences.value?.font_size !== fontSize.value)
 const proxyChanged = computed(() => preferences.value?.update_proxy_mode !== proxyMode.value ||
   (proxyMode.value === 'custom' && preferences.value?.update_proxy_url !== proxyUrl.value.trim()))
-const canSavePassword = computed(() => !!oldPassword.value && newPassword.value.length >= 12 && newPassword.value === repeatPassword.value)
+const canSavePassword = computed(() => !!oldPassword.value && newPassword.value.length >= 12 && /[A-Za-z]/.test(newPassword.value) && /[0-9]/.test(newPassword.value) && newPassword.value === repeatPassword.value)
 const canSavePort = computed(() => typeof port.value === 'number' && Number.isInteger(port.value) && port.value >= 1024 && port.value <= 65535 && port.value !== runtime.value?.port)
 
 async function load() {
@@ -255,7 +256,7 @@ onMounted(load)
     <ModalDialog v-if="dialog" :title="dialog === 'password' ? '更改保险箱口令' : dialog === 'port' ? '修改服务端口' : dialog === 'quit' ? '退出模型检测？' : '删除自定义题包？'" :busy="dialogBusy" @close="closeDialog">
       <form v-if="dialog === 'password'" id="settings-password-form" class="stack-form" @submit.prevent="changePassword">
         <label for="old-password">当前口令</label><input id="old-password" v-model="oldPassword" type="password" autocomplete="current-password" maxlength="128" :disabled="dialogBusy" autofocus required />
-        <label for="new-password">新口令</label><input id="new-password" v-model="newPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" :disabled="dialogBusy" required />
+        <label for="new-password">新口令</label><input id="new-password" v-model="newPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" placeholder="至少 12 位，包含字母和数字" :disabled="dialogBusy" required /><PasswordRules :value="newPassword" />
         <label for="repeat-password">确认新口令</label><input id="repeat-password" v-model="repeatPassword" type="password" autocomplete="new-password" maxlength="128" :disabled="dialogBusy" required />
         <p v-if="repeatPassword && repeatPassword !== newPassword" class="field-error">两次输入的新口令不同。</p>
         <p v-else class="field-hint">至少 12 个字符。完成后用新口令解锁。</p>
