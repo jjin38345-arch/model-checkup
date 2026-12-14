@@ -56,11 +56,11 @@
 
 <p align="center"><img src="docs/images/report.png" alt="检测结果：鹈鹕动画、糖果题、gpt-6.3-astra专用检测、Dubias 行为指纹" width="560"></p>
 
-## 推荐
+## 赞助
 
 > <img src="docs/images/maxdle.png" height="20" align="absmiddle"> **[Maxdle](https://maxdle.com/register?aff=C3WXYGQ4VNNY)** · 多模型 API 中转
 >
-> 自营 GPT 渠道，稳定不降智；GPT 倍率 0.13，轮询检测，降智账号自动踢出；1:1 充值，缓存命中率 90%+。也提供 Claude、Grok、DeepSeek 等模型。
+> 自营 GPT 渠道，不降智GPT 倍率 0.13，轮询检测，降智账号自动踢出；1:1 充值，缓存命中率 90%+。也提供 Claude、Grok、DeepSeek 等模型。
 
 ## 快速上手
 
