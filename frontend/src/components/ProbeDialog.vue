@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { Layers3, LoaderCircle, MessageSquare, Play, RotateCcw } from 'lucide-vue-next'
+import { Check, ChevronDown, Layers3, LoaderCircle, MessageSquare, Play, RotateCcw } from 'lucide-vue-next'
 import type { Model, ProbeResult, Profile } from '../types'
 import { api } from '../api'
 import { errorMessage, number } from '../utils'
@@ -19,6 +19,18 @@ const running = ref(false)
 const result = ref<ProbeResult | null>(null)
 const lines = ref<{ text: string; tone: string }[]>([])
 const terminal = ref<HTMLElement>()
+// 自制下拉：点开显示完整列表；只有在输入框里打字时才按输入内容筛选（浏览器自带 datalist 会按已填的值过滤，只剩一项）
+const listOpen = ref(false)
+const typing = ref(false)
+const combo = ref<HTMLElement>()
+const shown = computed(() => {
+  const q = model.value.trim().toLowerCase()
+  return typing.value && q ? models.value.filter(m => m.id.toLowerCase().includes(q)) : models.value
+})
+function openList() { if (!running.value) { typing.value = false; listOpen.value = true } }
+function onType() { typing.value = true; listOpen.value = true }
+function pick(id: string) { model.value = id; listOpen.value = false; typing.value = false }
+function onFocusOut(event: FocusEvent) { if (!combo.value?.contains(event.relatedTarget as Node)) listOpen.value = false }
 const prompt = computed(() => mode.value === 'custom' ? customPrompt.value.trim() : 'hi')
 const canRun = computed(() => !running.value && !!model.value.trim() && !!prompt.value)
 const protocols: Record<string, string> = { chat: 'Chat Completions', responses: 'Responses', messages: 'Messages' }
@@ -77,8 +89,14 @@ onMounted(loadModels)
     <form class="stack-form" @submit.prevent="run">
       <label for="probe-model">选择测试模型</label>
       <div class="input-action">
-        <input id="probe-model" v-model="model" list="probe-model-list" class="mono" autocomplete="off" spellcheck="false" placeholder="从列表选择，或直接输入模型名" :disabled="running" />
-        <datalist id="probe-model-list"><option v-for="item in models" :key="item.id" :value="item.id" /></datalist>
+        <div ref="combo" class="model-combo" @focusout="onFocusOut">
+          <input id="probe-model" v-model="model" class="mono" autocomplete="off" spellcheck="false" placeholder="从列表选择，或直接输入模型名" role="combobox" :aria-expanded="listOpen" :disabled="running" @click="openList" @input="onType" @keydown.esc="listOpen = false" />
+          <button type="button" class="combo-toggle" tabindex="-1" aria-label="展开模型列表" :disabled="running" @mousedown.prevent @click="listOpen ? (listOpen = false) : openList()"><ChevronDown :size="16" /></button>
+          <ul v-if="listOpen && (shown.length || loadingModels)" class="combo-list" role="listbox">
+            <li v-if="loadingModels" class="muted">正在读取模型列表…</li>
+            <li v-for="item in shown" :key="item.id" role="option" :aria-selected="item.id === model" tabindex="-1" :class="{ selected: item.id === model }" @mousedown.prevent @click="pick(item.id)"><span class="mono">{{ item.id }}</span><Check v-if="item.id === model" :size="14" /></li>
+          </ul>
+        </div>
         <button type="button" class="button" :disabled="loadingModels || running" @click="loadModels"><LoaderCircle v-if="loadingModels" :size="15" class="spin" /><Layers3 v-else :size="15" />获取模型</button>
       </div>
       <p v-if="modelError" class="field-error">{{ modelError }}</p>
@@ -113,6 +131,13 @@ onMounted(loadModels)
 .probe-terminal .bad { color: #f87171; }
 .probe-terminal .muted { color: #9ca3af; }
 .probe-terminal .done { color: #4ade80; margin-top: 8px; padding-top: 8px; border-top: 1px solid #374151; }
+.model-combo { position: relative; flex: 1; min-width: 0; }
+.model-combo input { width: 100%; padding-right: 34px; }
+.combo-toggle { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: inline-flex; padding: 4px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.combo-list { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); max-height: 260px; overflow-y: auto; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: 0 10px 28px rgb(0 0 0 / .14); }
+.combo-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: 6px; cursor: pointer; font-size: calc(13px * var(--font-scale, 1)); overflow-wrap: anywhere; }
+.combo-list li:hover, .combo-list li.selected { background: var(--primary-soft); color: var(--primary-text); }
+.combo-list li.muted { cursor: default; color: var(--muted); background: transparent; }
 .probe-foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .probe-foot span { display: inline-flex; align-items: center; gap: 4px; }
 </style>
