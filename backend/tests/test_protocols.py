@@ -185,7 +185,9 @@ class ProtocolTests(unittest.TestCase):
             with self.assertRaises(api.GatewayError) as context:
                 self.generate(gateway)
             self.assertEqual(context.exception.kind, kind)
-            self.assertNotIn("test-secret", str(context.exception))
+            self.assertNotIn("test-secret", str(context.exception))  # 本次用的密钥被遮挡
+            self.assertIn("reflected upstream", context.exception.detail)
+            self.assertIn(f"HTTP {status}", context.exception.detail)
             self.assertEqual(len(self.requests), 1)
 
     def test_only_explicit_unsupported_features_are_na(self):
@@ -200,7 +202,9 @@ class ProtocolTests(unittest.TestCase):
             with self.assertRaises(api.GatewayError) as context:
                 self.generate(gateway, protocol)
             self.assertEqual(context.exception.kind, "upstream")
-            self.assertNotIn("secret", str(context.exception))
+            # 上游原始报错要保留，便于排查
+            self.assertIn("secret", context.exception.detail)
+            self.assertIn("上游返回", str(context.exception))
 
     def test_disconnect_all_protocols_partial(self):
         events = {"chat": {"choices": [{"delta": {"content": "partial"}}]},

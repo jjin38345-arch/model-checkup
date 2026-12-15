@@ -102,6 +102,11 @@ class TimeoutBody(BaseModel):
     minutes: int | None = Field(default=None, ge=1, le=120)
 
 
+class ProbeBody(BaseModel):
+    model: str = Field(min_length=1, max_length=512)
+    prompt: str = Field(default="hi", min_length=1, max_length=2000)
+
+
 class UpdateBody(BaseModel):
     commit: str = Field(pattern=r"^[0-9a-f]{40}$")
 
@@ -242,7 +247,7 @@ def create_app(settings: Settings | None = None, gateway=None):
 
     @app.get("/api/status")
     async def status(request: Request):
-        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.3.7"}
+        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.3.8"}
 
     @app.post("/api/vault/setup")
     async def setup(body: PasswordBody):
@@ -332,7 +337,35 @@ def create_app(settings: Settings | None = None, gateway=None):
 
     @app.get("/api/profiles")
     async def profiles(current=Depends(session)):
-        return storage.profiles()
+        probes = storage.meta("profile_probes") or {}
+        return [{**p, "last_probe": probes.get(p["id"])} for p in storage.profiles()]
+
+    @app.post("/api/profiles/{profile_id}/probe")
+    async def probe_profile(profile_id: str, body: ProbeBody, current=Depends(session)):
+        """探活：用这把密钥发一条很短的请求（默认 "hi"），看接口能否连通、模型能否正常回复。"""
+        profile = storage.profile(profile_id)
+        if not profile:
+            raise HTTPException(404, "密钥配置不存在")
+        key = vault.decrypt_profile(current, profile_id)
+        gateway = runner.gateway or Gateway(profile["base_url"])
+        result = {"model": body.model, "protocol": profile["protocol"], "prompt": body.prompt, "at": utcnow()}
+        try:
+            response = await gateway.generate(key=key, model=body.model, protocol=profile["protocol"],
+                                              messages=[{"role": "user", "content": body.prompt}], max_tokens=256, timeout=60)
+            text = response.get("text") or ""
+            result.update(ok=True, text=text[:2000], truncated=len(text) > 2000, finish_reason=response.get("finish_reason"),
+                          metrics=response.get("metrics") or {})
+        except GatewayError as error:
+            result.update(ok=False, error=error.message, detail=error.detail, error_kind=error.kind,
+                          metrics=error.metrics or {}, diagnostic=error.diagnostic)
+        summary = {k: result.get(k) for k in ("ok", "model", "at", "error_kind")}
+        summary["total_ms"] = (result.get("metrics") or {}).get("total_ms")
+        probes = storage.meta("profile_probes") or {}
+        known = {p["id"] for p in storage.profiles()}
+        probes = {k: v for k, v in probes.items() if k in known}
+        probes[profile_id] = summary
+        storage.set_meta("profile_probes", probes)
+        return result
 
     @app.post("/api/profiles")
     async def add_profile(body: ProfileBody, current=Depends(session)):

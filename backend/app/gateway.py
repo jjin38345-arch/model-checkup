@@ -38,20 +38,49 @@ def _empty_metrics() -> dict:
                 input_tokens=None, output_tokens=None, tokens_per_second=None)
 
 
+MAX_DETAIL_CHARS = 1500
+# 常见密钥形态；上游把密钥原样写进报错时一并遮掉（调用方还会把本次用的密钥整串替换掉）
+_SECRET_RE = re.compile(r"(?:sk|ak|rk|pk)-[A-Za-z0-9_\-]{12,}|Bearer\s+[A-Za-z0-9._\-]{12,}|AKIA[0-9A-Z]{16}")
+
+
+def _clean_detail(text: Any) -> str | None:
+    """上游原始报错，做长度限制和密钥遮挡后用于排查；按纯文本展示，不执行。"""
+    if text is None:
+        return None
+    if not isinstance(text, str):
+        try:
+            text = json.dumps(text, ensure_ascii=False)
+        except (TypeError, ValueError):
+            text = str(text)
+    text = "".join(c if c in "\n\t" or ord(c) >= 32 else " " for c in text).strip()
+    if not text:
+        return None
+    text = _SECRET_RE.sub("[已隐藏密钥]", text)
+    return text if len(text) <= MAX_DETAIL_CHARS else text[:MAX_DETAIL_CHARS] + " …（已截断）"
+
+
 class GatewayError(Exception):
-    """Only locally authored messages are exposed, never reflected upstream text."""
+    """kind 是本地分类，message 是本地写的说明；detail 是上游返回的原始报错（已遮挡密钥），便于排查。"""
 
     def __init__(self, kind: str, message: str | None = None, retryable: bool = False,
-                 partial: bool = False, metrics: dict | None = None, diagnostic: dict | None = None):
+                 partial: bool = False, metrics: dict | None = None, diagnostic: dict | None = None,
+                 detail: Any = None):
         self.kind = kind if kind in _KINDS else "upstream"
-        # Allowlisted tokens extracted by _diagnose(); never upstream prose.
         self.diagnostic = dict(diagnostic) if isinstance(diagnostic, dict) else None
-        # Deliberately do not trust even caller-supplied messages as safe diagnostics.
         self.message = _SAFE_MESSAGES[self.kind]
+        self.detail = _clean_detail(detail)
         self.retryable = bool(retryable)
         self.partial = bool(partial)
         self.metrics = dict(metrics) if metrics is not None else _empty_metrics()
         super().__init__(self.message)
+
+    def hide(self, secret: str | None) -> "GatewayError":
+        if secret and self.detail:
+            self.detail = self.detail.replace(secret, "[已隐藏密钥]")
+        return self
+
+    def __str__(self) -> str:
+        return self.message + (f"\n上游返回：{self.detail}" if self.detail else "")
 
 
 def _loads(value: str | bytes) -> Any:
@@ -89,10 +118,26 @@ def _error_kind(status: int, data: Any) -> str:
     return "upstream"
 
 
-def _raise_remote(status: int, data: Any) -> None:
+def _remote_detail(status: int, data: Any, raw: bytes | None = None) -> str:
+    error = data.get("error", data) if isinstance(data, dict) else None
+    if isinstance(error, dict) and isinstance(error.get("message"), str):
+        extra = [f"{k}={error[k]}" for k in ("type", "code", "param") if isinstance(error.get(k), (str, int)) and error.get(k) != ""]
+        text = error["message"] + (f"（{', '.join(extra)}）" if extra else "")
+    elif isinstance(error, str):
+        text = error
+    elif data is not None:
+        text = json.dumps(data, ensure_ascii=False)[:MAX_DETAIL_CHARS * 2]
+    elif raw:
+        text = raw[:MAX_DETAIL_CHARS * 4].decode("utf-8", errors="replace")
+    else:
+        text = "（响应体为空）"
+    return f"HTTP {status} · {text}" if status != 502 or data is None else text
+
+
+def _raise_remote(status: int, data: Any, raw: bytes | None = None) -> None:
     kind = _error_kind(status, data)
     raise GatewayError(kind, retryable=kind == "rate_limit" or (kind == "upstream" and status >= 500),
-                       diagnostic=_diagnose(status, data))
+                       diagnostic=_diagnose(status, data), detail=_remote_detail(status, data, raw))
 
 _EFFORT_RE = re.compile(r"[a-z][a-z_]{0,15}\Z")
 
@@ -543,9 +588,9 @@ class Gateway:
                     except (ValueError, UnicodeError, RecursionError):
                         data = None
                     if response.status_code != 200:
-                        _raise_remote(response.status_code, data)
+                        _raise_remote(response.status_code, data, body)
                     if not isinstance(data, dict) or not isinstance(data.get("data"), list) or len(data["data"]) > MAX_MODELS:
-                        raise GatewayError("invalid_response")
+                        raise GatewayError("invalid_response", detail="模型列表不是 {\"data\": [...]} 格式：" + body[:800].decode("utf-8", errors="replace"))
                     result = []
                     for item in data["data"]:
                         if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not 1 <= len(item["id"]) <= 512:
@@ -554,10 +599,12 @@ class Gateway:
                             raise GatewayError("invalid_response")
                         result.append({"id": item["id"]})
                     return result
-        except (httpx.TimeoutException, TimeoutError):
-            raise GatewayError("timeout", retryable=True) from None
-        except httpx.RequestError:
-            raise GatewayError("network", retryable=True) from None
+        except GatewayError as exc:
+            raise exc.hide(key) from None
+        except (httpx.TimeoutException, TimeoutError) as exc:
+            raise GatewayError("timeout", retryable=True, detail=f"{type(exc).__name__} {exc}".strip()).hide(key) from None
+        except httpx.RequestError as exc:
+            raise GatewayError("network", retryable=True, detail=f"{type(exc).__name__}: {exc}").hide(key) from None
 
     async def generate(self, key: str, model: str, protocol: str, messages: list[dict],
                        max_tokens: int | None = 1024, tools: list | None = None, json_mode: bool = False,
@@ -580,10 +627,15 @@ class Gateway:
                             data = _loads(body)
                         except (ValueError, UnicodeError, RecursionError):
                             data = None
-                        _raise_remote(response.status_code, data)
-                    if (response.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "text/event-stream"
+                        _raise_remote(response.status_code, data, body)
+                    content_type = response.headers.get("content-type", "")
+                    if (content_type.split(";", 1)[0].strip().lower() != "text/event-stream"
                             or response.headers.get("content-encoding", "identity").lower() != "identity"):
-                        raise GatewayError("invalid_response")
+                        try:
+                            preview = (await self._read_limited(response, 65536))[:1000].decode("utf-8", errors="replace")
+                        except GatewayError:
+                            preview = ""
+                        raise GatewayError("invalid_response", detail=f"返回的不是流式响应（Content-Type: {content_type or '无'}）" + (f"：{preview}" if preview else ""))
                     size = 0
                     buffer = b""
                     event = ""
@@ -633,16 +685,17 @@ class Gateway:
                             elif field == "event":
                                 event = value
                     # EOF alone, or a finish_reason without a protocol terminal event, is not success.
-                    raise GatewayError("invalid_response")
-        except (httpx.TimeoutException, TimeoutError):
-            error = GatewayError("timeout", retryable=True)
-        except httpx.RequestError:
-            error = GatewayError("network", retryable=True)
+                    raise GatewayError("invalid_response", detail="连接已结束，但没有收到协议规定的结束事件（流被中断或格式不完整）")
+        except (httpx.TimeoutException, TimeoutError) as exc:
+            error = GatewayError("timeout", retryable=True, detail=f"{type(exc).__name__} {exc}".strip())
+        except httpx.RequestError as exc:
+            error = GatewayError("network", retryable=True, detail=f"{type(exc).__name__}: {exc}")
         except GatewayError as exc:
             error = exc
         except (ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError):
             error = GatewayError("invalid_response")
         # CancelledError inherits BaseException and intentionally propagates unchanged.
+        error.hide(key)
         state.metrics["total_ms"] = state.elapsed()
         error.metrics = dict(state.metrics)
         error.partial = bool(state.text or state.calls)

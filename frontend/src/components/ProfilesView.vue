@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { KeyRound, Plus, PencilLine, Trash2, ShieldCheck, LoaderCircle, ArrowUpRight } from 'lucide-vue-next'
+import { KeyRound, Plus, PencilLine, Play, Trash2, ShieldCheck, LoaderCircle, ArrowUpRight } from 'lucide-vue-next'
 import type { Profile, Protocol } from '../types'
 import { api } from '../api'
 import { errorMessage, maskedCredential } from '../utils'
 import ModalDialog from './ModalDialog.vue'
+import ProbeDialog from './ProbeDialog.vue'
 const props = defineProps<{ profiles: Profile[] }>()
 const emit = defineEmits<{ changed: []; notify: [message: string]; start: [] }>()
 const adding = ref(false)
@@ -16,6 +17,12 @@ const key = ref('')
 const baseUrl = ref('')
 const protocol = ref<Protocol>('chat')
 const removing = ref<Profile | null>(null)
+const probing = ref<Profile | null>(null)
+function ago(at: string) {
+  const seconds = Math.max(0, (Date.now() - new Date(at).getTime()) / 1000)
+  if (!Number.isFinite(seconds)) return ''
+  return seconds < 60 ? '刚刚' : seconds < 3600 ? `${Math.floor(seconds / 60)} 分钟前` : seconds < 86400 ? `${Math.floor(seconds / 3600)} 小时前` : `${Math.floor(seconds / 86400)} 天前`
+}
 // 浏览器会把保存过的密码自动填进密码框；先设为只读、获得焦点再解除，就不会被自动填入
 const keyLocked = ref(true)
 const baseUrlError = computed(() => {
@@ -64,7 +71,7 @@ onBeforeUnmount(() => { key.value = ''; baseUrl.value = '' })
     <section class="panel">
       <div class="panel-heading"><h2>已保存的密钥 <span class="count">{{ props.profiles.length }}</span></h2><span class="small muted">加密存储 · 手动管理</span></div>
       <div v-if="!profiles.length" class="empty-state"><span class="empty-icon"><KeyRound :size="28" /></span><h3>先连接一个模型服务</h3><p>填写服务的 Base URL 与 API 密钥，然后手动获取可用模型。<br />保存不会探测服务，也不会发起模型测试。</p><button class="button primary" @click="openAdd"><Plus :size="16" />添加第一把密钥</button></div>
-      <div v-else class="table-wrap"><table><thead><tr><th>密钥名称 / 服务地址</th><th>已脱敏密钥</th><th>调用协议</th><th class="align-right">操作</th></tr></thead><tbody><tr v-for="profile in profiles" :key="profile.id"><td><span class="table-name"><span class="small-icon"><KeyRound :size="16" /></span>{{ profile.name }}</span><span class="profile-base-url mono small muted">{{ profile.base_url }}</span></td><td class="mono">{{ maskedCredential(profile.masked) }}</td><td><span class="badge neutral">{{ profile.protocol }}</span></td><td class="align-right"><button class="icon-button" :aria-label="`编辑密钥 ${profile.name}`" title="编辑" @click="openEdit(profile)"><PencilLine :size="17" /></button><button class="icon-button danger-text" :aria-label="`删除密钥 ${profile.name}`" @click="removing = profile; error = ''"><Trash2 :size="17" /></button></td></tr></tbody></table></div>
+      <div v-else class="table-wrap"><table><thead><tr><th>密钥名称 / 服务地址</th><th>已脱敏密钥</th><th>调用协议</th><th>连接状态</th><th class="align-right">操作</th></tr></thead><tbody><tr v-for="profile in profiles" :key="profile.id"><td><span class="table-name"><span class="small-icon"><KeyRound :size="16" /></span>{{ profile.name }}</span><span class="profile-base-url mono small muted">{{ profile.base_url }}</span></td><td class="mono">{{ maskedCredential(profile.masked) }}</td><td><span class="badge neutral">{{ profile.protocol }}</span></td><td><template v-if="profile.last_probe"><span class="badge" :class="profile.last_probe.ok ? 'success' : 'error'" :title="`${profile.last_probe.model}${profile.last_probe.error_kind ? ` · ${profile.last_probe.error_kind}` : ''}`">{{ profile.last_probe.ok ? `正常${profile.last_probe.total_ms ? ` · ${(profile.last_probe.total_ms / 1000).toFixed(1)}s` : ''}` : '失败' }}</span><span class="cell-sub">{{ ago(profile.last_probe.at) }} · <span class="mono">{{ profile.last_probe.model }}</span></span></template><span v-else class="small muted">未探测</span></td><td class="align-right"><button class="icon-button probe-button" :aria-label="`测试连接 ${profile.name}`" title="测试连接" @click="probing = profile"><Play :size="17" /></button><button class="icon-button" :aria-label="`编辑密钥 ${profile.name}`" title="编辑" @click="openEdit(profile)"><PencilLine :size="17" /></button><button class="icon-button danger-text" :aria-label="`删除密钥 ${profile.name}`" @click="removing = profile; error = ''"><Trash2 :size="17" /></button></td></tr></tbody></table></div>
       <div v-if="profiles.length" class="panel-footer"><span class="small muted">模型列表仅在你主动点击「获取模型」时加载。</span><button class="text-button" @click="emit('start')">去开始测试<ArrowUpRight :size="15" /></button></div>
     </section>
     <ModalDialog v-if="adding" :title="editing ? '编辑 API 密钥' : '添加 API 密钥'" :busy="busy" @close="closeAdd">
@@ -84,6 +91,7 @@ onBeforeUnmount(() => { key.value = ''; baseUrl.value = '' })
       </form>
       <template #footer><button class="button" :disabled="busy" @click="closeAdd">取消</button><button form="profile-form" type="submit" class="button primary" :disabled="!canAdd || busy"><LoaderCircle v-if="busy" :size="16" class="spin" />{{ editing ? '保存修改' : '加密保存' }}</button></template>
     </ModalDialog>
+    <ProbeDialog v-if="probing" :profile="probing" @close="probing = null" @probed="emit('changed')" />
     <ModalDialog v-if="removing" title="移除这把密钥？" :busy="busy" @close="removing = null">
       <p>即将移除「<strong>{{ removing.name }}</strong>」。之后无法使用它发起新测试，已有测试记录不会因此删除。</p><div v-if="error" class="alert error" role="alert">{{ error }}</div>
       <template #footer><button class="button" :disabled="busy" @click="removing = null">保留密钥</button><button class="button danger" :disabled="busy" @click="remove"><LoaderCircle v-if="busy" :size="16" class="spin" />确认移除</button></template>
@@ -92,6 +100,7 @@ onBeforeUnmount(() => { key.value = ''; baseUrl.value = '' })
 </template>
 
 <style scoped>
+.probe-button { color: var(--primary); }
 .profile-base-url {
   display: block;
   max-width: min(28rem, 45vw);

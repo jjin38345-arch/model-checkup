@@ -40,7 +40,7 @@ def test_gateway_rejection_has_diagnostic():
     with pytest.raises(api.GatewayError) as error:
         asyncio.run(gateway.generate("sk-test-not-real", "gpt-6.3-astra", "responses", [{"role": "user", "content": "hi"}], max_tokens=64, reasoning_effort="disabled"))
     assert error.value.diagnostic["rejected_value"] == "disabled"
-    assert "gpt-6.3-astra" not in str(error.value)  # upstream prose is never reflected
+    assert "gpt-6.3-astra" in error.value.detail and "上游返回" in str(error.value)  # 保留上游原文便于排查
 
 
 class ProbeGateway:

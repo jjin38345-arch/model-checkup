@@ -296,9 +296,9 @@ class Runner:
                 supported = "、".join(facts.get("supported_values") or []) or "未列出"
                 result["probe"].update(facts)
                 result.update(status="failed", score=0,
-                              reason=f"疑似降智：上游拒绝了 effort={effort}（支持的取值：{supported}）。按此方法，正常的 {rule.get('label', model)} 应接受该值，说明请求可能被路由到了其他模型")
+                              reason=f"疑似降智：上游拒绝了 effort={effort}（支持的取值：{supported}）。按此方法，正常的 {rule.get('label', model)} 应接受该值，说明请求可能被路由到了其他模型" + (f"\n上游返回：{error.detail}" if error.detail else ""))
             else:
-                result.update(status="error", score=None, reason=f"{error}本次无法据此判断是否降智，可稍后重试")
+                result.update(status="error", score=None, reason=f"{error.message}本次无法据此判断是否降智，可稍后重试" + (f"\n上游返回：{error.detail}" if error.detail else ""))
             return result
         result["answer"] = response["text"]
         result["metrics"] = self._sum_metrics(result["attempts"])

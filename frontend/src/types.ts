@@ -1,6 +1,12 @@
 export type Protocol = 'chat' | 'responses' | 'messages'
 export interface AppStatus { configured: boolean; unlocked: boolean; version: string }
-export interface Profile { id: string; name: string; masked: string; protocol: Protocol; base_url: string }
+export interface ProbeSummary { ok: boolean; model: string; at: string; error_kind?: string | null; total_ms?: number | null }
+export interface Profile { id: string; name: string; masked: string; protocol: Protocol; base_url: string; last_probe?: ProbeSummary | null }
+export interface ProbeResult {
+  ok: boolean; model: string; protocol: Protocol; prompt: string; at: string; text?: string; truncated?: boolean; finish_reason?: string | null
+  error?: string; detail?: string | null; error_kind?: string; diagnostic?: { rejected_value?: string; supported_values?: string[] } | null
+  metrics?: { first_text_ms?: number | null; total_ms?: number | null; input_tokens?: number | null; output_tokens?: number | null }
+}
 export interface Model { id: string }
 export interface TestModule { id: string; name: string; description: string }
 export interface TestCase {
