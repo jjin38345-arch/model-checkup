@@ -247,7 +247,7 @@ def create_app(settings: Settings | None = None, gateway=None):
 
     @app.get("/api/status")
     async def status(request: Request):
-        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.3.9"}
+        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.4.0"}
 
     @app.post("/api/vault/setup")
     async def setup(body: PasswordBody):

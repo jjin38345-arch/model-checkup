@@ -2,7 +2,7 @@
 
 本地运行的大模型测试工具。填入 Base URL 和 API Key，一次跑完能力题、行为指纹、兼容性和测速，结果分项给出，不合成一个“IQ 分”。行为指纹可识别 GPT、Claude、Gemini、Grok、DeepSeek、Qwen、GLM、Kimi 等 17 个家族的 84 个模型。
 
-[下载最新版](https://github.com/jjin38345-arch/model-checkup/releases/latest) · [快速上手](#快速上手) · [功能](#功能) · [支持的模型](#支持检测的模型) · [反馈问题](https://github.com/jjin38345-arch/model-checkup/issues)
+[下载最新版](https://github.com/jjin38345-arch/model-checkup/releases/latest) · [快速上手](#快速上手) · [功能](#功能) · [支持的模型](#支持检测的模型) · [更新日志](CHANGELOG.md) · [反馈问题](https://github.com/jjin38345-arch/model-checkup/issues)
 
 ## 功能
 
@@ -12,8 +12,8 @@
 - **行为指纹** —— 默认用 [Dubias](https://github.com/Ikaleio/dubias) 参考库（17 个模型家族、84 个模型），也可选 [ModelTrace](https://github.com/xqy2006/ModelTrace) 或两个都跑；在「指纹库」页一键切换；多轮测试自动汇总一致率，可选分词器探测
 - **作品直接看** —— SVG 图片和 HTML 动画在报告里直接展示，可人工打分，也可让另一个模型当裁判；生成慢的作品题会等足时间（秦始皇最长 60 分钟，可自行调整）
 - **测试连接（探活）** —— 在密钥管理里一键给某个模型发 "hi"，几秒看出接口通不通、模型回不回，并记下最近一次结果
-- **失败一键重试** —— 只重跑失败的项目，已成功的不重复请求
-- **多模型对比** —— 同一份报告横向比较，支持导出 JSON / CSV
+- **失败一键重试** —— 只重跑失败的项目，已成功的不重复请求；报错显示上游原始内容（自动隐藏密钥），方便排查
+- **多模型对比与记录管理** —— 同一份报告横向比较，支持导出 JSON / CSV；测试记录显示所用密钥，可搜索、全选批量删除、自动刷新
 - **密钥只存本地** —— API Key 加密保存在本机，不上传、不回显
 
 ## 支持检测的模型

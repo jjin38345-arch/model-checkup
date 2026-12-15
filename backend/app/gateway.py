@@ -145,8 +145,8 @@ _EFFORT_RE = re.compile(r"[a-z][a-z_]{0,15}\Z")
 def _diagnose(status: int, data: Any) -> dict | None:
     """Structured facts about an "unsupported parameter value" rejection (e.g. reasoning.effort).
 
-    Only allowlisted short tokens are kept -- never the upstream text itself -- so the
-    "no reflected upstream text" rule still holds. Returns None for any other error.
+    Only allowlisted short tokens are kept here; the full upstream text is carried separately in
+    GatewayError.detail (keys hidden). Returns None for any other error.
     """
     error = data.get("error", data) if isinstance(data, dict) else None
     if not isinstance(error, dict):

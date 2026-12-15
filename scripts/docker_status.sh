@@ -24,8 +24,15 @@ for v in $(docker volume ls -q); do
 done
 
 h "模型检测数据卷内容"
-docker run --rm --entrypoint sh -v model-bench_model_bench_data:/data:ro local/model-bench:0.2.1 \
-  -c 'du -sh /data; ls -la /data' 2>/dev/null || echo "  无法读取（镜像或数据卷不存在）"
+# 用当前正在运行的模型检测镜像来读数据卷（不写死版本号）
+img="$(docker ps --filter name=model-bench --format '{{.Image}}' | head -n1)"
+[ -n "$img" ] || img="$(docker images local/model-bench --format '{{.Repository}}:{{.Tag}}' | head -n1)"
+if [ -n "$img" ]; then
+  docker run --rm --entrypoint sh -v model-bench_model_bench_data:/data:ro "$img" \
+    -c 'du -sh /data; ls -la /data' 2>/dev/null || echo "  无法读取（数据卷不存在）"
+else
+  echo "  无法读取（没有模型检测镜像）"
+fi
 
 h "Docker 磁盘占用（RECLAIMABLE = 可回收）"
 docker system df

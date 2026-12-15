@@ -275,7 +275,7 @@ class Runner:
         """单次请求的降智检测：向支持 persistent 的型号发送 reasoning effort=disabled。
 
         正常账号应接受该值；被降级路由到不支持它的模型时，上游会以「不支持的取值」拒绝。
-        只看结构化的拒绝信息（参数值与支持列表），不读取、不回显上游原文。
+        判定只看结构化的拒绝信息（参数值与支持列表）；上游原文附在说明里便于排查。
         """
         rule = case.get("expected") or {}
         effort, pattern = rule.get("effort", "disabled"), rule.get("models", "")
