@@ -108,6 +108,29 @@ class ProbeBody(BaseModel):
     prompt: str = Field(default="hi", min_length=1, max_length=2000)
 
 
+async def probe_with_disconnect(request: Request, call):
+    """等待上游探活结果；客户端关闭弹窗（断开连接）时取消上游请求并返回 None。"""
+    task = asyncio.create_task(call())
+    try:
+        while not task.done():
+            if await request.is_disconnected():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+                return None
+            await asyncio.wait({task}, timeout=0.1)
+        return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+
 class UpdateBody(BaseModel):
     commit: str = Field(pattern=r"^[0-9a-f]{40}$")
 
@@ -250,7 +273,7 @@ def create_app(settings: Settings | None = None, gateway=None):
 
     @app.get("/api/status")
     async def status(request: Request):
-        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.4.1"}
+        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.4.2"}
 
     @app.post("/api/vault/setup")
     async def setup(body: PasswordBody):
@@ -344,7 +367,7 @@ def create_app(settings: Settings | None = None, gateway=None):
         return [{**p, "last_probe": probes.get(p["id"]), "model_cache": model_cache.get(p["id"])} for p in storage.profiles()]
 
     @app.post("/api/profiles/{profile_id}/probe")
-    async def probe_profile(profile_id: str, body: ProbeBody, current=Depends(session)):
+    async def probe_profile(profile_id: str, body: ProbeBody, request: Request, current=Depends(session)):
         """探活：用这把密钥发一条很短的请求（默认 "hi"），看接口能否连通、模型能否正常回复。"""
         profile = storage.profile(profile_id)
         if not profile:
@@ -353,8 +376,12 @@ def create_app(settings: Settings | None = None, gateway=None):
         gateway = runner.gateway or Gateway(profile["base_url"])
         result = {"model": body.model, "protocol": profile["protocol"], "prompt": body.prompt, "at": utcnow()}
         try:
-            response = await gateway.generate(key=key, model=body.model, protocol=profile["protocol"],
-                                              messages=[{"role": "user", "content": body.prompt}], max_tokens=256, timeout=60)
+            response = await probe_with_disconnect(request, lambda: gateway.generate(
+                key=key, model=body.model, protocol=profile["protocol"],
+                messages=[{"role": "user", "content": body.prompt}], max_tokens=256, timeout=60))
+            if response is None:
+                # 客户端关闭了弹窗：中止上游请求，不把这次取消记成探测结果。
+                return Response(status_code=499)
             text = response.get("text") or ""
             result.update(ok=True, text=text[:2000], truncated=len(text) > 2000, finish_reason=response.get("finish_reason"),
                           metrics=response.get("metrics") or {})

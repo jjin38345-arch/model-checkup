@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { Check, ChevronDown, Layers3, LoaderCircle, MessageSquare, Play, RotateCcw } from 'lucide-vue-next'
 import type { Model, ProbeResult, Profile } from '../types'
-import { api } from '../api'
+import { api, CancelledError } from '../api'
 import { dateTime, errorMessage, number } from '../utils'
 import ModalDialog from './ModalDialog.vue'
 
@@ -17,6 +17,7 @@ const loadingModels = ref(false)
 const modelError = ref('')
 const fetchedAt = ref(props.profile.model_cache?.fetched_at ?? '')
 const running = ref(false)
+let controller: AbortController | null = null
 const result = ref<ProbeResult | null>(null)
 const lines = ref<{ text: string; tone: string }[]>([])
 const terminal = ref<HTMLElement>()
@@ -62,13 +63,14 @@ async function log(text: string, tone = '') {
 async function run() {
   if (!canRun.value) return
   running.value = true; result.value = null; lines.value = []
+  controller = new AbortController()
   await log(`开始测试密钥：${props.profile.name}`, 'info')
   await log(`调用协议：${protocols[props.profile.protocol] ?? props.profile.protocol}`)
   await log(`服务地址：${props.profile.base_url}`)
   await log(`使用模型：${model.value.trim()}`, 'accent')
   await log(`发送测试消息："${prompt.value}"`)
   try {
-    const r = await api.probeProfile(props.profile.id, { model: model.value.trim(), prompt: prompt.value })
+    const r = await api.probeProfile(props.profile.id, { model: model.value.trim(), prompt: prompt.value }, controller.signal)
     result.value = r
     const m = r.metrics ?? {}
     if (r.ok) {
@@ -84,14 +86,21 @@ async function run() {
       if (m.total_ms) await log(`耗时 ${number(m.total_ms)} ms`, 'muted')
     }
     emit('probed')
-  } catch (e) { await log(`✗ 请求失败：${errorMessage(e)}`, 'bad') }
-  finally { running.value = false }
+  } catch (e) {
+    if (e instanceof CancelledError) await log('已取消测试', 'warn')
+    else await log(`✗ 请求失败：${errorMessage(e)}`, 'bad')
+  } finally { running.value = false; controller = null }
+}
+// 测活进行中也可以关闭弹窗：先中止本次请求，再退出，避免界面被卡住。
+function closeDialog() {
+  controller?.abort()
+  emit('close')
 }
 onMounted(applyCache)
 </script>
 
 <template>
-  <ModalDialog title="测试连接" :busy="running" @close="emit('close')">
+  <ModalDialog title="测试连接" @close="closeDialog">
     <div class="probe-card">
       <span class="probe-icon"><Play :size="20" /></span>
       <div><strong>{{ profile.name }}</strong><span class="small muted">{{ protocols[profile.protocol] ?? profile.protocol }} · <span class="mono">{{ profile.base_url }}</span></span></div>
@@ -123,7 +132,7 @@ onMounted(applyCache)
     </div>
     <div class="probe-foot small muted"><span>只发一条消息，按服务规则计少量费用</span><span><MessageSquare :size="13" />提示词："{{ prompt || '—' }}"</span></div>
     <template #footer>
-      <button type="button" class="button" :disabled="running" @click="emit('close')">关闭</button>
+      <button type="button" class="button" @click="closeDialog">关闭</button>
       <button type="button" class="button primary" :disabled="!canRun" @click="run"><LoaderCircle v-if="running" :size="15" class="spin" /><RotateCcw v-else-if="lines.length" :size="15" /><Play v-else :size="15" />{{ running ? '测试中…' : lines.length ? '重试' : '开始测试' }}</button>
     </template>
   </ModalDialog>

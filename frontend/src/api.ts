@@ -2,23 +2,28 @@ import type { AppPreferences, AppStatus, CaseEdit, Catalog, DubiasCheck, Fingerp
 
 let csrf = ''
 export function clearSession() { csrf = '' }
+export class CancelledError extends Error {
+  constructor() { super('已取消'); this.name = 'CancelledError' }
+}
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); this.name = 'ApiError' }
 }
-async function request<T>(path: string, method = 'GET', body?: unknown, allowEmpty = false, timeout = 60000): Promise<T> {
+async function request<T>(path: string, method = 'GET', body?: unknown, allowEmpty = false, timeout = 60000, signal?: AbortSignal): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (method !== 'GET') {
     headers['Content-Type'] = 'application/json'
     headers['X-CSRF-Token'] = csrf
   }
+  const combined = signal ? AbortSignal.any([AbortSignal.timeout(timeout), signal]) : AbortSignal.timeout(timeout)
   let response: Response
   try {
     response = await fetch(`/api${path}`, {
       method, headers, credentials: 'same-origin', cache: 'no-store',
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(timeout),
+      signal: combined,
     })
   } catch (error) {
+    if (signal?.aborted) throw new CancelledError()
     if (error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
       throw new Error('请求超时。操作可能已在服务端完成，请刷新记录确认后再重试。')
     }
@@ -56,7 +61,7 @@ export const api = {
   deleteProfile: (id: string) => request<void>(`/profiles/${segment(id)}`, 'DELETE', undefined, true),
   models: (id: string) => request<ModelList>(`/profiles/${segment(id)}/models`),
   refreshModels: (id: string) => request<ModelList>(`/profiles/${segment(id)}/models/refresh`, 'POST', {}),
-  probeProfile: (id: string, body: { model: string; prompt: string }) => request<ProbeResult>(`/profiles/${segment(id)}/probe`, 'POST', body, false, 90000),
+  probeProfile: (id: string, body: { model: string; prompt: string }, signal?: AbortSignal) => request<ProbeResult>(`/profiles/${segment(id)}/probe`, 'POST', body, false, 90000, signal),
   catalog: () => request<Catalog>('/catalog'),
   packs: () => request<QuestionPack[]>('/packs'),
   deletePack: (hash: string) => request<void>(`/packs/${segment(hash)}`, 'DELETE', undefined, true),

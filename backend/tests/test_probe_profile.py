@@ -1,9 +1,11 @@
 """Key liveness probe (测试连接). Mock gateway only."""
+import asyncio
+
 from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.gateway import GatewayError
-from app.main import create_app
+from app.main import create_app, probe_with_disconnect
 
 
 class Gateway:
@@ -39,6 +41,46 @@ def test_probe_records_last_result(tmp_path):
         assert bad["ok"] is False and bad["error_kind"] == "auth" and "sk-not-real-key" not in str(bad) and "detail" in bad
         assert client.get("/api/profiles").json()[0]["last_probe"]["ok"] is False
         assert client.post("/api/profiles/nope/probe", headers=headers, json={"model": "m"}).status_code == 404
+
+
+def test_probe_cancels_upstream_when_client_disconnects():
+    class Request:
+        def __init__(self):
+            self.checks = 0
+
+        async def is_disconnected(self):
+            self.checks += 1
+            return self.checks >= 2
+
+    state = {"cancelled": False, "finished": False}
+
+    async def slow_call():
+        try:
+            await asyncio.sleep(30)
+            state["finished"] = True
+            return {"text": "late"}
+        except asyncio.CancelledError:
+            state["cancelled"] = True
+            raise
+
+    async def scenario():
+        return await probe_with_disconnect(Request(), slow_call)
+
+    result = asyncio.run(asyncio.wait_for(scenario(), timeout=3))
+    assert result is None
+    assert state["cancelled"] is True and state["finished"] is False
+
+
+def test_probe_returns_result_when_client_stays():
+    class Request:
+        async def is_disconnected(self):
+            return False
+
+    async def fast_call():
+        return {"text": "ok"}
+
+    result = asyncio.run(asyncio.wait_for(probe_with_disconnect(Request(), fast_call), timeout=3))
+    assert result == {"text": "ok"}
 
 
 def test_upstream_detail_hides_keys():

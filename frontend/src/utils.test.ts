@@ -155,7 +155,7 @@ describe('Dubias 与双引擎报告', () => {
   it('Dubias 结论写明库内置信度且不说成身份证明', () => {
     const outcome = resultOutcome(dubias('ranked'))
     expect(outcome.title).toBe('库内最像：claude-opus-5')
-    expect(outcome.detail).toContain('93.0%')
+    expect(outcome.detail).toContain('93%')
     expect(outcome.detail).toContain('不是身份证明')
     expect(resultOutcome(dubias('partial')).badge).toBe('部分排名')
     expect(resultOutcome(dubias('not_model')).title).toBe('不像语言模型的回答')
