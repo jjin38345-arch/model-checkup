@@ -66,7 +66,7 @@ def test_challenges_follow_upstream_ranges():
 def test_bundled_status_and_snapshot(tmp_path):
     store = DubiasStore(tmp_path)
     status = store.status()
-    assert status["engine"] == "dubias" and len(status["coverage"]) == 84
+    assert status["engine"] == "dubias" and len(status["coverage"]) == 83
     assert {f["name"] for f in status["families"]} >= {"GPT", "Claude", "Gemini", "DeepSeek", "Qwen"}
     snapshot = store.snapshot()
     assert snapshot["id"] == "db-" + hashlib.sha256(DETECTOR_RAW).hexdigest() == status["active"]
@@ -119,7 +119,7 @@ def test_update_activate_rollback_and_delete(tmp_path, monkeypatch):
     raw, detector = revised()
     requested = serve(monkeypatch, raw, detector, fail_first=True)
     check = store.check()
-    assert check["status"] == "available" and check["remote"]["models"] == 84
+    assert check["status"] == "available" and check["remote"]["models"] == 83
     status = store.update()
     new = "db-" + hashlib.sha256(detector).hexdigest()
     assert status["active"] == new and len(status["versions"]) == 2
@@ -196,7 +196,7 @@ def test_dubias_classify_matches_vendor(tmp_path, monkeypatch):
     assert result["verdict"] == "ranked" and result["name"] == vendor["prediction_name"] == "claude-opus-4.8"
     assert result["family"] == "Claude" and math.isclose(result["probability"], vendor["probability"], rel_tol=1e-12)
     assert [c["id"] for c in result["candidates"]] == [r["model"] for r in vendor["results"][:10]]
-    assert len(result["candidates"]) == 10 and result["reference_models"] == 84 and "不是身份证明" in result["reason"]
+    assert len(result["candidates"]) == 10 and result["reference_models"] == 83 and "不是身份证明" in result["reason"]
     partial = eng.classify([case["outputs"][0]["text"], "拒绝", ""], snapshot)
     assert partial["verdict"] == "partial" and partial["probability"] is None
     assert eng.classify(["", "", ""], snapshot)["verdict"] == "insufficient"

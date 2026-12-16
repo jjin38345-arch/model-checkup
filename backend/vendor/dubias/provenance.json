@@ -3,7 +3,7 @@
   "code_commit": "dbd87fdc57e20a7f4409e54f24009154968ee680",
   "code_commit_date": "2026-12-11T19:22:39Z",
   "license": "MIT (Copyright (c) 2026 xqy2006)",
-  "data_built_at": "2026-12-11T19:13:40.366Z",
+  "data_built_at": "2026-12-14T11:57:33.071Z",
   "detector_schema": "shared-detector-v2",
   "data_schema": "lmfpd-data-v1",
   "files": {
@@ -50,8 +50,8 @@
     },
     "data/shared_detector.bin": {
       "upstream_path": "data/shared_detector.bin",
-      "upstream_git_blob_sha1": "0a451fb1477bcf50b14ba5968534fba7c1adcaa6",
-      "vendored_sha256": "0dd5c242c23eeda1b936e200faaf665e54fca95e2787065127c005e6dd346236"
+      "upstream_git_blob_sha1": "906d817913d325daa6c9f04b9a1459ed3ebd9287",
+      "vendored_sha256": "37c2117e6c96658a23affeb43fffe65504aef3ee50e29fc33c998e99c2e1fda7"
     },
     "data/tokenizer_bank.json": {
       "upstream_path": "data/tokenizer_bank.json",
@@ -59,8 +59,8 @@
       "vendored_sha256": "6dbf15a693deabfc36c4dfab9da64e9cdeee518f54eecf9cc69567ff5af26723"
     },
     "data/bundle.json": {
-      "upstream": "npm lmfpd-data@0.0.1797016988390 bundle.json (same build as data/unified_bank.json built_at 2026-12-11T19:13:40.366Z)",
-      "vendored_sha256": "b1c96934f6ff701c379e4b71cb091c08e1326a7b1f1d96152aa2143702db3f01"
+      "upstream": "npm lmfpd-data@0.0.1797250107772 bundle.json (same build as data/unified_bank.json built_at 2026-12-14T11:57:33.071Z)",
+      "vendored_sha256": "d44faef5fed0521c775a231b23e9c058a7b54b9e2adf51ae3c82c7b5c15fc02e"
     },
     "tokenizer.py": {
       "ported_from": [
@@ -73,5 +73,6 @@
     }
   },
   "local_adapter": "__init__.py, app/dubias_store.py and app/fingerprint.py are local adapters. Data updates replace only bundle.json + shared_detector.bin, never Python code.",
-  "checksum_note": "SHA256 and Git blob IDs provide traceability, not digital signatures or model identity authentication."
+  "checksum_note": "SHA256 and Git blob IDs provide traceability, not digital signatures or model identity authentication.",
+  "data_source": "npm lmfpd-data@0.0.1797250107772 (bundle.json built_at 2026-12-14T11:57:33.071Z)"
 }

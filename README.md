@@ -1,18 +1,18 @@
 # 模型检测 · Model Checkup
 
-本地运行的大模型测试工具。填入 Base URL 和 API Key，一次跑完能力题、行为指纹、兼容性和测速，结果分项给出，不合成一个“IQ 分”。行为指纹可识别 GPT、Claude、Gemini、Grok、DeepSeek、Qwen、GLM、Kimi 等 17 个家族的 84 个模型。
+本地运行的大模型测试工具。填入 Base URL 和 API Key，一次跑完能力题、行为指纹、兼容性和测速，结果分项给出，不合成一个“IQ 分”。行为指纹可识别 GPT、Claude、Gemini、Grok、DeepSeek、Qwen、GLM、Kimi 等 16 个家族的 83 个模型。
 
 [下载最新版](https://github.com/jjin38345-arch/model-checkup/releases/latest) · [快速上手](#快速上手) · [功能](#功能) · [支持的模型](#支持检测的模型) · [更新日志](CHANGELOG.md) · [反馈问题](https://github.com/jjin38345-arch/model-checkup/issues)
 
 ## 功能
 
 - **常用四项一键测** —— 鹈鹕骑车动画、模型行为指纹、经典糖果题、gpt-6.3-astra专用检测；秦始皇复杂场景耗时长、费用高，放在「其他测试」里按需选
-- **28 个测试项目** —— 推理、数学、幻觉、协议兼容、测速、SVG 绘图、看图、代码阅读、长上下文；客观题可以自己改标题、题面和答案，随时恢复原题
-- **gpt-6.3-astra专用检测** —— 向 gpt-6.3-astra 发一次 persistent（effort=disabled）请求，被拒绝即疑似降智路由，单次请求、不用等生成，型号和参数可自己改（思路来自 [@awe0_io](https://x.com/awe0_io)）
-- **行为指纹** —— 默认用 [Dubias](https://github.com/Ikaleio/dubias) 参考库（17 个模型家族、84 个模型），也可选 [ModelTrace](https://github.com/xqy2006/ModelTrace) 或两个都跑；在「指纹库」页一键切换；多轮测试自动汇总一致率，可选分词器探测
-- **作品直接看** —— SVG 图片和 HTML 动画在报告里直接展示，可人工打分，也可让另一个模型当裁判；生成慢的作品题会等足时间（秦始皇最长 60 分钟，可自行调整）
-- **测试连接（探活）** —— 在密钥管理里一键给某个模型发 "hi"，几秒看出接口通不通、模型回不回，并记下最近一次结果
- - **模型列表本地缓存** —— 每把密钥获取过的模型列表会保存在本机，之后选中密钥自动显示，点击「重新获取」才更新
+- **28 个测试项目** —— 推理、数学、幻觉、协议兼容、测速、SVG 绘图、看图、代码阅读、长上下文；客观题可改标题、题面和答案，随时恢复原题
+- **gpt-6.3-astra专用检测** —— 发一次 reasoning effort=disabled 的请求，被拒绝即疑似降智路由；单次请求、不用等生成，型号和参数可改（思路来自 [@awe0_io](https://x.com/awe0_io)）
+- **行为指纹** —— 默认用 [Dubias](https://github.com/Ikaleio/dubias) 参考库（16 个家族、83 个模型），也可选 [ModelTrace](https://github.com/xqy2006/ModelTrace) 或两个都跑；在「指纹库」页一键切换；多轮测试自动汇总一致率，可选分词器探测
+- **作品直接看** —— SVG 图片和 HTML 动画在报告里直接展示，可人工打分，也可让另一个模型当裁判；慢作品题可调最长等待时间（1–120 分钟）
+- **测试连接（探活）** —— 给某个模型发一条 "hi"，几秒看出接口通不通、模型回不回，并记下最近一次结果；测试中可以随时关闭取消
+- **模型列表本地缓存** —— 每把密钥获取过的模型列表会保存在本机，之后选中密钥自动显示，点击「重新获取」才更新
 - **失败一键重试** —— 只重跑失败的项目，已成功的不重复请求；报错显示上游原始内容（自动隐藏密钥），方便排查
 - **多模型对比与记录管理** —— 同一份报告横向比较，支持导出 JSON / CSV；测试记录显示所用密钥，可搜索、全选批量删除、自动刷新
 - **密钥只存本地** —— API Key 加密保存在本机，不上传、不回显
@@ -21,27 +21,40 @@
 
 **能力题、兼容性、测速、作品类测试**：任何兼容 OpenAI Chat Completions、OpenAI Responses 或 Anthropic Messages 协议的模型都能测，包括中转站和本地部署的模型。
 
-**行为指纹（判断接口背后可能是哪个模型）**：只能识别参考库里收录的模型。内置 Dubias 参考库（2026-12-11 版）共 17 个家族、84 个模型：
+**行为指纹（判断接口背后可能是哪个模型）**：只能识别参考库里收录的模型。内置 Dubias 参考库（2026-12-14 版）共 16 个家族、83 个模型。下表中近期模型加粗，较早的型号已折叠到表格下方：
 
-| 家族 | 数量 | 模型 |
+| 家族 | 数量 | 近期模型 |
 |---|---:|---|
-| GPT | 13 | `gpt-4o`、`gpt-6-luna`、`gpt-6-sol`、`gpt-6-astra/6.1-sol`、`gpt-5.4`、`gpt-5.5`、`gpt-5.6-sol`、`gpt-5.6-terra`、`gpt-5.6-luna`、`gpt-6.1-terra`、`gpt-6.2-sol`、`gpt-6.2-astra`、`gpt-6.3-astra` |
-| Claude | 13 | `claude-haiku-4.5`、`claude-sonnet-4.6`、`claude-sonnet-5`、`claude-opus-4.6`、`claude-opus-4.7`、`claude-opus-4.8`、`claude-opus-5`、`claude-fable-5.1`、`claude-fable-5`、`claude-opus-5.5`、`claude-sonnet-5.5`、`claude-haiku-5.5`、`claude-fable-5.2` |
-| Gemini | 11 | `gemini-2.5-pro`、`gemini-3.1-pro-preview`、`gemini-3.5-flash`、`gemini-3.6-flash`、`gemini-3.7-flash`、`gemini-3.8-flash`、`gemini-3.5-flash-lite`、`gemini-4-carbon`、`gemini-4-argon`、`gemini-4-hydrogen`、`gemini-4-neon` |
-| Grok | 3 | `grok-4.5`、`grok-4.6`、`grok-4.7` |
-| DeepSeek | 7 | `deepseek-v4.1-flash`、`deepseek-v4-flash`、`deepseek-v4-pro-0813`、`deepseek-v4-pro`、`deepseek-v4-flash-0731`、`deepseek-v3.2`、`deepseek-v4.1-flash-1017` |
-| Qwen（通义千问） | 6 | `qwen3.8-max-0902`、`qwen3.8-27b`、`qwen3.8-omni-flash`、`qwen3.8-flash`、`qwen4-max`、`qwen4-35b-a3b` |
-| GLM（智谱） | 5 | `glm-5.2`、`glm-5.3`、`glm-5.3-flashx`、`glm-5.3-flash`、`glm-5.4` |
-| Kimi（月之暗面） | 3 | `kimi-k3`、`kimi-k2.8-preview`、`kimi-k3.1-pro` |
-| MiMo（小米） | 4 | `mimo-v2.5`、`mimo-v2.5-pro`、`mimo-v2.6-flash`、`mimo-v2.6-pro` |
-| Muse | 5 | `muse-spark-1.2`、`muse-spark-1.3`、`muse-wonder`、`muse-ember`、`muse-ember-1.1` |
-| Hunyuan（混元） | 3 | `hy4-preview`、`hy4`、`hy4-flash` |
-| Seed（字节跳动） | 3 | `seed-2.0-mini`、`seed-2.0-lite`、`seed-2.1-turbo` |
-| Step（阶跃） | 2 | `step-5-preview`、`step-5` |
-| MiniMax | 2 | `minimax-m3.1-flash`、`minimax-m4` |
-| openPangu（盘古） | 2 | `openpangu-2.0-flash`、`openpangu-2.0-pro` |
-| SWE | 1 | `SWE-2.1` |
+| GPT | 13 | **`gpt-6.3-astra`**、**`gpt-6.2-astra`**、**`gpt-6.2-sol`**、`gpt-6-astra`、`gpt-6-sol`、`gpt-6-luna` |
+| Claude | 13 | **`claude-fable-5.2`**、**`claude-opus-5.5`**、**`claude-sonnet-5.5`**、**`claude-haiku-5.5`**、`claude-opus-5`、`claude-fable-5.1`、`claude-sonnet-5` |
+| Gemini | 11 | **`gemini-4-neon`**、**`gemini-4-hydrogen`**、**`gemini-4-argon`**、**`gemini-4-carbon`**、`gemini-3.8-flash`、`gemini-3.7-flash` |
+| DeepSeek | 8 | **`deepseek-v4.1-flash-1214`**、**`deepseek-v4.1-flash-1017`**、**`deepseek-v4.1-flash`**、`deepseek-v4-pro`、`deepseek-v4-pro-0813` |
+| Qwen（通义千问） | 6 | **`qwen4-max`**、**`qwen4-35b-a3b`**、`qwen3.8-max-0902`、`qwen3.8-omni-flash` |
+| GLM（智谱） | 5 | **`glm-5.4`**、`glm-5.3-flashx`、`glm-5.3-flash` |
+| Kimi（月之暗面） | 3 | **`kimi-k3.1-pro`**、`kimi-k3`、`kimi-k2.8-preview` |
+| MiMo（小米） | 4 | **`mimo-v2.6-pro`**、**`mimo-v2.6-flash`**、`mimo-v2.5-pro`、`mimo-v2.5` |
+| Muse | 5 | **`muse-ember-1.1`**、`muse-ember`、`muse-wonder` |
+| Hunyuan（混元） | 3 | **`hy4-flash`**、`hy4`、`hy4-preview` |
+| Seed（字节跳动） | 3 | **`seed-2.1-turbo`**、`seed-2.0-lite`、`seed-2.0-mini` |
+| Step（阶跃） | 2 | **`step-5`**、`step-5-preview` |
+| MiniMax | 2 | **`minimax-m4`**、`minimax-m3.1-flash` |
+| Grok | 3 | **`grok-4.7`**、`grok-4.6`、`grok-4.5` |
+| SWE | 1 | `swe-2.1` |
 | Amazon Ergo | 1 | `ergo-1.0` |
+
+<details>
+<summary>较早的模型（按家族折叠）</summary>
+
+- **GPT**：`gpt-6.1-terra`、`gpt-5.6-sol`、`gpt-5.6-terra`、`gpt-5.6-luna`、`gpt-5.5`、`gpt-5.4`、`gpt-4o`
+- **Claude**：`claude-fable-5`、`claude-opus-4.8`、`claude-opus-4.7`、`claude-opus-4.6`、`claude-sonnet-4.6`、`claude-haiku-4.5`
+- **Gemini**：`gemini-3.6-flash`、`gemini-3.5-flash`、`gemini-3.5-flash-lite`、`gemini-3.1-pro-preview`、`gemini-2.5-pro`
+- **DeepSeek**：`deepseek-v4-flash`、`deepseek-v4-flash-0731`、`deepseek-v3.2`
+- **Qwen**：`qwen3.8-27b`、`qwen3.8-flash`
+- **GLM**：`glm-5.3`、`glm-5.2`
+- **Muse**：`muse-spark-1.3`、`muse-spark-1.2`
+
+</details>
+
 
 - 参考库可以在「指纹库」页面在线更新，更新后收录的模型以页面显示为准。
 - 不在库里的模型，Dubias 也会给出一个「最像」的候选，所以排名不能当作身份证明。
@@ -50,7 +63,7 @@
 
 ## 截图
 
-**开始测试**：常用四项置顶，作品类题目标出最长等待时间
+**开始测试**：常用四项置顶，模型列表会记住上次获取的结果，作品类题目标出最长等待时间
 
 ![开始测试：常用四项、连接与模型、本次检测预览](docs/images/start.png)
 
@@ -70,7 +83,7 @@
 
 1. 从 [Releases](https://github.com/jjin38345-arch/model-checkup/releases/latest) 下载 `ModelCheckup-x.y.z-windows-x64.zip`
 2. 解压到**纯英文路径**（如 `D:\Tools\ModelCheckup`），双击 `ModelCheckup.exe`
-3. 浏览器自动打开，设置口令 → 添加密钥 → 获取模型 → 开始测试
+3. 浏览器自动打开，依次完成：设置口令 → 添加密钥 → 获取模型 → 选择测试 → 预览并确认开始
 
 首次运行 Windows 可能提示“未知发布者”，点「更多信息 → 仍要运行」。数据保存在程序旁的 `data` 文件夹。
 
@@ -80,7 +93,13 @@
 docker compose up -d --build
 ```
 
-打开 <http://127.0.0.1:8789>。数据保存在命名卷 `model-bench_model_bench_data`。
+打开 <http://127.0.0.1:8789>，首次使用同样按「设置口令 → 添加密钥 → 获取模型 → 开始测试」操作。数据保存在命名卷 `model-bench_model_bench_data`。
+
+**使用提示**
+
+- 模型列表每把密钥只需获取一次，之后自动显示；需要更新时点「重新获取」。
+- 测试连接（测活）只发一条短消息；等待中可随时关闭弹窗取消。
+- 测试记录只保存在本机；导出 JSON / CSV 方便备份与对比。
 
 ## 声明
 
