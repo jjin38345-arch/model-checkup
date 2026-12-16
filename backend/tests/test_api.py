@@ -61,7 +61,10 @@ def test_validation_does_not_reflect_secrets(client):
 def test_models_and_catalog(client):
     headers = unlock(client)
     profile = client.post("/api/profiles", headers=headers, json={"name": "mock", "base_url": "https://api.example.com/v1", "key": "sk-not-real"}).json()
-    assert client.get(f"/api/profiles/{profile['id']}/models").json() == {"models": [{"id": "mock-model"}]}
+    assert client.get(f"/api/profiles/{profile['id']}/models").json() == {"models": [], "fetched_at": None, "cached": False}
+    refreshed = client.post(f"/api/profiles/{profile['id']}/models/refresh", headers=headers).json()
+    assert [m["id"] for m in refreshed["models"]] == ["mock-model"] and refreshed["cached"] is True
+    assert [m["id"] for m in client.get(f"/api/profiles/{profile['id']}/models").json()["models"]] == ["mock-model"]
     catalog = client.get("/api/catalog").json()
     assert len(catalog["modules"]) == 8
     assert all("expected" not in case for case in catalog["cases"])
@@ -100,7 +103,7 @@ def test_edit_profile_preserves_key_and_reencrypts_metadata(client, key_patch):
     body = {"name": "edited", "base_url": "https://new.example.com/prefix/v1", "protocol": "responses", **key_patch}
     response = client.put(f"/api/profiles/{profile['id']}", headers=headers, json=body)
     assert response.status_code == 200
-    assert response.json() == {"id": profile["id"], "name": "edited", "base_url": "https://new.example.com/prefix", "protocol": "responses", "masked": profile["masked"]}
+    assert response.json() == {"id": profile["id"], "name": "edited", "base_url": "https://new.example.com/prefix", "protocol": "responses", "masked": profile["masked"], "model_cache": None}
     assert original_key not in response.text
     after = storage.profile(profile["id"])
     assert before["nonce"] != after["nonce"] and before["ciphertext"] != after["ciphertext"]

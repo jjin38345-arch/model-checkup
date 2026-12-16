@@ -66,6 +66,17 @@ describe('同源 API 与内存 CSRF', () => {
     expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/profiles/a%2Fb')
     expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: 'DELETE', headers: { 'X-CSRF-Token': 'restored' } })
   })
+  it('读取模型走缓存 GET，重新获取走 POST + CSRF', async () => {
+    const cached = { models: [{ id: 'gpt-6.3-astra' }], fetched_at: '2026-12-16T07:30:00Z', cached: true }
+    fetchMock.mockResolvedValueOnce(response(cached)).mockResolvedValueOnce(response({ csrf: 'restored' })).mockResolvedValueOnce(response(cached))
+    await expect(api.models('a/b')).resolves.toEqual(cached)
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/profiles/a%2Fb/models')
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: 'GET' })
+    await api.session()
+    await expect(api.refreshModels('a/b')).resolves.toEqual(cached)
+    expect(fetchMock.mock.calls[2]?.[0]).toBe('/api/profiles/a%2Fb/models/refresh')
+    expect(fetchMock.mock.calls[2]?.[1]).toMatchObject({ method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': 'restored' } })
+  })
   it('仅提交被修改的设置，且不把更新代理写入浏览器', async () => {
     const setItem = vi.fn()
     vi.stubGlobal('localStorage', { setItem })

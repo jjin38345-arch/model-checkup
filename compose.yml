@@ -1,7 +1,7 @@
 name: model-bench
 services:
   model-bench:
-    image: local/model-bench:0.4.0
+    image: local/model-bench:0.4.1
     build: .
     restart: unless-stopped
     ports:

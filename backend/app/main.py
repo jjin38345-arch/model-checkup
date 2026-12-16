@@ -25,6 +25,7 @@ from .runner import RunConfig, Runner
 from .storage import Storage, utcnow
 from .gateway import Gateway, GatewayError
 from .vault import Vault
+from .model_cache import ModelCache
 
 COOKIE = "modelbench_session"
 
@@ -125,6 +126,7 @@ def create_app(settings: Settings | None = None, gateway=None):
     engine = FingerprintEngine(settings.data_dir, mode_provider=preferences.fingerprint_mode)
     packs = QuestionPacks(storage)
     runner = Runner(storage, vault, gateway, engine, packs)
+    model_cache = ModelCache(storage)
     storage.interrupt_runs()
     maintenance = asyncio.Lock()
     restarting = False
@@ -140,6 +142,7 @@ def create_app(settings: Settings | None = None, gateway=None):
     app = FastAPI(title="本地模型检测", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.storage, app.state.vault, app.state.runner = storage, vault, runner
     app.state.fingerprint_store = store
+    app.state.model_cache = model_cache
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
 
     @app.exception_handler(RequestValidationError)
@@ -247,7 +250,7 @@ def create_app(settings: Settings | None = None, gateway=None):
 
     @app.get("/api/status")
     async def status(request: Request):
-        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.4.0"}
+        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.4.1"}
 
     @app.post("/api/vault/setup")
     async def setup(body: PasswordBody):
@@ -338,7 +341,7 @@ def create_app(settings: Settings | None = None, gateway=None):
     @app.get("/api/profiles")
     async def profiles(current=Depends(session)):
         probes = storage.meta("profile_probes") or {}
-        return [{**p, "last_probe": probes.get(p["id"])} for p in storage.profiles()]
+        return [{**p, "last_probe": probes.get(p["id"]), "model_cache": model_cache.get(p["id"])} for p in storage.profiles()]
 
     @app.post("/api/profiles/{profile_id}/probe")
     async def probe_profile(profile_id: str, body: ProbeBody, current=Depends(session)):
@@ -375,11 +378,16 @@ def create_app(settings: Settings | None = None, gateway=None):
 
     @app.put("/api/profiles/{profile_id}")
     async def update_profile(profile_id: str, body: ProfileUpdateBody, current=Depends(session)):
-        if not storage.profile(profile_id):
+        existing = storage.profile(profile_id)
+        if not existing:
             raise HTTPException(404, "密钥配置不存在")
         if any(storage.run(rid)["config"].get("profile_id") == profile_id or (storage.run(rid)["config"].get("judge") or {}).get("profile_id") == profile_id for rid in runner.tasks):
             raise HTTPException(409, "请先完成或取消使用此密钥的测试，再进行编辑")
-        return vault.update_profile(current, profile_id, body.name, body.key, body.protocol, body.base_url)
+        result = vault.update_profile(current, profile_id, body.name, body.key, body.protocol, body.base_url)
+        # 换密钥、地址或协议后，旧模型列表不再代表这把密钥能调用的模型。
+        if body.key is not None or body.base_url != existing["base_url"] or body.protocol != existing["protocol"]:
+            model_cache.drop(profile_id)
+        return {**result, "model_cache": model_cache.get(profile_id)}
 
     @app.delete("/api/profiles/{profile_id}")
     async def remove_profile(profile_id: str, current=Depends(session)):
@@ -388,13 +396,29 @@ def create_app(settings: Settings | None = None, gateway=None):
         if any(storage.run(rid)["config"].get("profile_id") == profile_id or (storage.run(rid)["config"].get("judge") or {}).get("profile_id") == profile_id for rid in runner.tasks):
             raise HTTPException(409, "请先完成或取消使用此密钥的测试")
         storage.delete_profile(profile_id)
+        model_cache.drop(profile_id)
         return {"deleted": True}
 
     @app.get("/api/profiles/{profile_id}/models")
     async def models(profile_id: str, current=Depends(session)):
+        if not storage.profile(profile_id):
+            raise HTTPException(404, "密钥配置不存在")
+        cached = model_cache.get(profile_id)
+        if not cached:
+            return {"models": [], "fetched_at": None, "cached": False}
+        return {"models": [{"id": item} for item in cached["models"]], "fetched_at": cached["fetched_at"], "cached": True}
+
+    @app.post("/api/profiles/{profile_id}/models/refresh")
+    async def refresh_models(profile_id: str, current=Depends(session)):
+        profile = storage.profile(profile_id)
+        if not profile:
+            raise HTTPException(404, "密钥配置不存在")
         key = vault.decrypt_profile(current, profile_id)
-        gateway = runner.gateway or Gateway(storage.profile(profile_id)["base_url"])
-        return {"models": await gateway.models(key)}
+        gateway = runner.gateway or Gateway(profile["base_url"])
+        fetched = await model_cache.fetch(profile_id, lambda: gateway.models(key))
+        ids = [item["id"] for item in fetched]
+        saved = model_cache.save(profile_id, ids)
+        return {"models": [{"id": item} for item in saved["models"]], "fetched_at": saved["fetched_at"], "cached": True}
 
     @app.get("/api/catalog")
     async def catalog(current=Depends(session)):

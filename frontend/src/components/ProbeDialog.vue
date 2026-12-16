@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { Check, ChevronDown, Layers3, LoaderCircle, MessageSquare, Play, RotateCcw } from 'lucide-vue-next'
 import type { Model, ProbeResult, Profile } from '../types'
 import { api } from '../api'
-import { errorMessage, number } from '../utils'
+import { dateTime, errorMessage, number } from '../utils'
 import ModalDialog from './ModalDialog.vue'
 
 // 测试连接（探活）：用这把密钥向所选模型发一条很短的消息，看接口能否连通、模型能否正常回复。
@@ -15,6 +15,7 @@ const mode = ref<'normal' | 'custom'>('normal')
 const customPrompt = ref('')
 const loadingModels = ref(false)
 const modelError = ref('')
+const fetchedAt = ref(props.profile.model_cache?.fetched_at ?? '')
 const running = ref(false)
 const result = ref<ProbeResult | null>(null)
 const lines = ref<{ text: string; tone: string }[]>([])
@@ -35,12 +36,22 @@ const prompt = computed(() => mode.value === 'custom' ? customPrompt.value.trim(
 const canRun = computed(() => !running.value && !!model.value.trim() && !!prompt.value)
 const protocols: Record<string, string> = { chat: 'Chat Completions', responses: 'Responses', messages: 'Messages' }
 
+// 打开弹窗时优先用本地缓存的模型列表；只有点击「获取模型 / 重新获取」才联网更新。
+function applyCache() {
+  const cache = props.profile.model_cache
+  models.value = (cache?.models ?? []).map(id => ({ id }))
+  fetchedAt.value = cache?.fetched_at ?? ''
+  if (!model.value && models.value.length) model.value = models.value[0]!.id
+}
 async function loadModels() {
   if (loadingModels.value) return
   loadingModels.value = true; modelError.value = ''
   try {
-    models.value = (await api.models(props.profile.id)).models
+    const response = await api.refreshModels(props.profile.id)
+    models.value = response.models
+    fetchedAt.value = response.fetched_at ?? ''
     if (!model.value && models.value.length) model.value = models.value[0]!.id
+    emit('probed')
   } catch (e) { modelError.value = `获取模型列表失败：${errorMessage(e)}（也可以直接手动填写模型名）` }
   finally { loadingModels.value = false }
 }
@@ -76,7 +87,7 @@ async function run() {
   } catch (e) { await log(`✗ 请求失败：${errorMessage(e)}`, 'bad') }
   finally { running.value = false }
 }
-onMounted(loadModels)
+onMounted(applyCache)
 </script>
 
 <template>
@@ -97,8 +108,9 @@ onMounted(loadModels)
             <li v-for="item in shown" :key="item.id" role="option" :aria-selected="item.id === model" tabindex="-1" :class="{ selected: item.id === model }" @mousedown.prevent @click="pick(item.id)"><span class="mono">{{ item.id }}</span><Check v-if="item.id === model" :size="14" /></li>
           </ul>
         </div>
-        <button type="button" class="button" :disabled="loadingModels || running" @click="loadModels"><LoaderCircle v-if="loadingModels" :size="15" class="spin" /><Layers3 v-else :size="15" />获取模型</button>
+        <button type="button" class="button" :disabled="loadingModels || running" @click="loadModels"><LoaderCircle v-if="loadingModels" :size="15" class="spin" /><Layers3 v-else :size="15" />{{ models.length ? '重新获取' : '获取模型' }}</button>
       </div>
+      <p v-if="fetchedAt" class="field-hint">上次获取：{{ dateTime(fetchedAt) }} · 已保存在本机</p>
       <p v-if="modelError" class="field-error">{{ modelError }}</p>
       <label for="probe-mode">测试模式</label>
       <select id="probe-mode" v-model="mode" :disabled="running"><option value="normal">常规请求（发送 "hi"）</option><option value="custom">自定义提示词</option></select>

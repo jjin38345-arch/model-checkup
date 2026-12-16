@@ -3,11 +3,11 @@ import { computed, ref, watch } from 'vue'
 import { ArrowRight, Check, ChevronDown, CircleHelp, Clock3, FlaskConical, Gauge, Info, KeyRound, Layers3, LoaderCircle, PencilLine, Plus, Search, ShieldCheck, Sparkles, Wallet } from 'lucide-vue-next'
 import type { Catalog, Model, Preview, Profile, RunConfig } from '../types'
 import { api } from '../api'
-import { errorMessage, number } from '../utils'
+import { dateTime, errorMessage, number } from '../utils'
 import CaseEditor from './CaseEditor.vue'
 import ModalDialog from './ModalDialog.vue'
 const props = defineProps<{ profiles: Profile[]; catalog: Catalog | null; loading: boolean }>()
-const emit = defineEmits<{ manageKeys: []; started: [id: string]; retry: []; catalogChanged: []; notify: [message: string] }>()
+const emit = defineEmits<{ manageKeys: []; started: [id: string]; retry: []; catalogChanged: []; modelsChanged: []; notify: [message: string] }>()
 const editingCase = ref('')
 const timeoutCase = ref<{ id: string; title: string; defaultMinutes: number } | null>(null)
 const timeoutMinutes = ref<number | ''>('')
@@ -41,6 +41,7 @@ const modelSearch = ref('')
 const modelLoading = ref(false)
 const modelLoaded = ref(false)
 const modelError = ref('')
+const modelFetchedAt = ref('')
 const caseIds = ref<string[]>([])
 const repeats = ref(1)
 const maxOutput = ref(2048)
@@ -53,6 +54,7 @@ const judgeModels = ref<Model[]>([])
 const judgeLoading = ref(false)
 const judgeLoaded = ref(false)
 const judgeError = ref('')
+const judgeFetchedAt = ref('')
 const busy = ref(false)
 const starting = ref(false)
 const error = ref('')
@@ -78,8 +80,31 @@ watch(() => props.profiles, profiles => {
   if (!profiles.some(p => p.id === profileId.value)) profileId.value = profiles[0]?.id || ''
   if (!profiles.some(p => p.id === judgeProfile.value)) judgeProfile.value = ''
 }, { immediate: true })
-watch(() => props.profiles.find(p => p.id === profileId.value), () => { modelGeneration++; models.value = []; selectedModels.value = []; modelLoaded.value = false; modelLoading.value = false; modelError.value = ''; preview.value = null; pending.value = null })
-watch(() => props.profiles.find(p => p.id === judgeProfile.value), () => { judgeGeneration++; judgeModels.value = []; judgeModel.value = ''; judgeLoading.value = false; judgeLoaded.value = false; judgeError.value = ''; preview.value = null; pending.value = null })
+// 模型列表按密钥缓存在本地：切换密钥时直接展示上次获取的列表，只有点击「重新获取」才发起请求。
+function cachedModels(profile: Profile | undefined): Model[] {
+  return (profile?.model_cache?.models ?? []).map(id => ({ id }))
+}
+watch(() => props.profiles.find(p => p.id === profileId.value), (profile, previous) => {
+  const switched = previous?.id !== profile?.id
+  // 只有真正切换密钥才作废旧请求；刷新缓存后 profiles 被替换不应打断进行中的获取。
+  if (switched) { modelGeneration++; selectedModels.value = []; modelSearch.value = ''; modelLoading.value = false }
+  const list = cachedModels(profile)
+  if (profile?.model_cache) {
+    models.value = list; modelLoaded.value = true; modelFetchedAt.value = profile.model_cache.fetched_at
+    selectedModels.value = selectedModels.value.filter(id => list.some(m => m.id === id))
+  } else { models.value = []; modelLoaded.value = false; modelFetchedAt.value = ''; selectedModels.value = [] }
+  modelError.value = ''; preview.value = null; pending.value = null
+}, { immediate: true })
+watch(() => props.profiles.find(p => p.id === judgeProfile.value), (profile, previous) => {
+  const switched = previous?.id !== profile?.id
+  if (switched) { judgeGeneration++; judgeModel.value = ''; judgeLoading.value = false }
+  const list = cachedModels(profile)
+  if (profile?.model_cache) {
+    judgeModels.value = list; judgeLoaded.value = true; judgeFetchedAt.value = profile.model_cache.fetched_at
+    if (!list.some(m => m.id === judgeModel.value)) judgeModel.value = ''
+  } else { judgeModels.value = []; judgeLoaded.value = false; judgeFetchedAt.value = ''; judgeModel.value = '' }
+  judgeError.value = ''; preview.value = null; pending.value = null
+}, { immediate: true })
 watch(() => props.catalog, catalog => {
   if (!catalog) return
   caseIds.value = catalogInitialized ? caseIds.value.filter(id => catalog.cases.some(c => c.id === id)) : []
@@ -103,14 +128,16 @@ async function fetchModels(judge = false) {
   const generation = judge ? ++judgeGeneration : ++modelGeneration
   if (judge) { judgeLoading.value = true; judgeError.value = '' } else { modelLoading.value = true; modelError.value = '' }
   try {
-    const response = await api.models(id)
+    const response = await api.refreshModels(id)
     if (generation !== (judge ? judgeGeneration : modelGeneration)) return
     const list = [...new Map(response.models.map(model => [model.id, model])).values()]
-    if (judge) { judgeModels.value = list; judgeLoaded.value = true; if (!list.some(m => m.id === judgeModel.value)) judgeModel.value = '' }
-    else { models.value = list; modelLoaded.value = true; selectedModels.value = selectedModels.value.filter(id => list.some(m => m.id === id)) }
+    if (judge) { judgeModels.value = list; judgeLoaded.value = true; judgeFetchedAt.value = response.fetched_at ?? ''; if (!list.some(m => m.id === judgeModel.value)) judgeModel.value = '' }
+    else { models.value = list; modelLoaded.value = true; modelFetchedAt.value = response.fetched_at ?? ''; selectedModels.value = selectedModels.value.filter(id => list.some(m => m.id === id)) }
+    emit('modelsChanged')
   } catch (e) {
     if (generation !== (judge ? judgeGeneration : modelGeneration)) return
-    if (judge) judgeError.value = errorMessage(e); else modelError.value = errorMessage(e)
+    if (judge) judgeError.value = (judgeLoaded.value ? '刷新失败，仍显示上次获取的列表：' : '') + errorMessage(e)
+    else modelError.value = (modelLoaded.value ? '刷新失败，仍显示上次获取的列表：' : '') + errorMessage(e)
   } finally {
     if (generation === (judge ? judgeGeneration : modelGeneration)) { if (judge) judgeLoading.value = false; else modelLoading.value = false }
   }
@@ -159,10 +186,11 @@ async function start() {
             <div v-if="!profiles.length" class="inline-empty"><KeyRound :size="24" /><div><strong>还没有可用的 API 密钥</strong><p>手动添加后即可获取模型，不需要登录任何平台。</p></div><button class="button" @click="emit('manageKeys')">添加密钥<ArrowRight :size="15" /></button></div>
             <template v-else>
               <label for="run-profile">测试使用的密钥</label>
-              <div class="input-action"><select id="run-profile" v-model="profileId"><option v-for="profile in profiles" :key="profile.id" :value="profile.id">{{ profile.name }} · {{ profile.protocol }}</option></select><button class="button" :disabled="modelLoading || !profileId" @click="fetchModels()"><LoaderCircle v-if="modelLoading" :size="16" class="spin" /><Layers3 v-else :size="16" />{{ modelLoading ? '获取中' : '获取模型' }}</button></div>
+              <div class="input-action"><select id="run-profile" v-model="profileId"><option v-for="profile in profiles" :key="profile.id" :value="profile.id">{{ profile.name }} · {{ profile.protocol }}</option></select><button class="button" :disabled="modelLoading || !profileId" @click="fetchModels()"><LoaderCircle v-if="modelLoading" :size="16" class="spin" /><Layers3 v-else :size="16" />{{ modelLoading ? '获取中' : modelLoaded ? '重新获取' : '获取模型' }}</button></div>
               <div v-if="modelError" class="alert error" role="alert">{{ modelError }}</div>
               <div v-if="!modelLoaded && !modelLoading" class="model-placeholder"><Layers3 :size="20" /><span>点击「获取模型」，选择本次参与测试的模型。</span></div>
               <div v-if="modelLoaded" class="model-picker">
+                <p v-if="modelFetchedAt" class="small muted model-fetched">上次获取：{{ dateTime(modelFetchedAt) }} · 已保存在本机</p>
                 <div class="filter-bar"><div class="search-input"><Search :size="16" /><input v-model="modelSearch" aria-label="搜索可用模型" placeholder="搜索模型名称…" /></div><span class="small muted">已选 <strong>{{ selectedModels.length }}</strong> / {{ models.length }}</span></div>
                 <div class="selection-actions"><button class="text-button" :disabled="!filteredModels.length" @click="selectedModels = [...new Set([...selectedModels, ...filteredModels.map(m => m.id)])]">选择搜索结果</button><span>·</span><button class="text-button muted" :disabled="!selectedModels.length" @click="selectedModels = []">清空选择</button></div>
                 <div class="model-options"><label v-for="model in filteredModels" :key="model.id" class="model-option" :class="{ selected: selectedModels.includes(model.id) }"><input v-model="selectedModels" type="checkbox" :value="model.id" /><span class="mono">{{ model.id }}</span><Check v-if="selectedModels.includes(model.id)" :size="15" class="selected-check" /></label></div>
@@ -188,7 +216,7 @@ async function start() {
           <summary class="step-heading"><span class="step-number">03</span><div><h2>高级运行参数</h2><p>重复 {{ repeats }} 次 · 并发 {{ concurrency }} · 裁判{{ judgeEnabled ? '开启（额外费用）' : '关闭' }}</p></div><ChevronDown class="muted push-right" :size="18" /></summary>
           <div class="section-body">
             <div class="parameters-grid"><div><label for="repeats">每题重复</label><select id="repeats" v-model.number="repeats"><option :value="1">1 次 · 快速检查</option><option :value="2">2 次 · 观察波动</option><option :value="3">3 次 · 稳定性对照</option></select></div><div><label for="concurrency">并发请求</label><select id="concurrency" v-model.number="concurrency"><option :value="1">1 · 串行</option><option :value="2">2 · 标准</option><option :value="3">3 · 并行</option></select></div><div><label for="max-output">单次最大输出 token</label><input id="max-output" v-model.number="maxOutput" type="number" min="128" max="8192" step="1" required /><p class="field-hint">128–8,192；较小上限可能截断回答。</p></div><div><label for="context-size">长上下文测试规模</label><select id="context-size" v-model.number="contextSize"><option :value="4096">4,096 tokens</option><option :value="8192">8,192 tokens</option></select><p class="field-hint">不是服务商模型的上下文窗口声明。</p></div></div>
-            <div class="judge-section"><label class="switch-label" for="judge-enabled"><span><strong><Sparkles :size="16" />启用模型裁判</strong><span class="field-hint">可选 · 默认关闭，结果仅作辅助意见。</span></span><input id="judge-enabled" v-model="judgeEnabled" type="checkbox" role="switch" class="switch" /></label><div v-if="judgeEnabled" class="judge-fields"><div class="alert warning"><Wallet :size="17" /><span>裁判会产生额外模型调用与费用，并接收待评审的回答。你可以使用独立密钥；不会自动获取其他密钥的模型。</span></div><label for="judge-profile">裁判使用的密钥</label><div class="input-action"><select id="judge-profile" v-model="judgeProfile"><option value="">选择一把密钥</option><option v-for="profile in profiles" :key="profile.id" :value="profile.id">{{ profile.name }} · {{ profile.protocol }}</option></select><button class="button" :disabled="!judgeProfile || judgeLoading" @click="fetchModels(true)"><LoaderCircle v-if="judgeLoading" :size="15" class="spin" />获取裁判模型</button></div><label for="judge-model">裁判模型</label><select id="judge-model" v-model="judgeModel" :disabled="!judgeModels.length"><option value="">{{ judgeLoaded && !judgeModels.length ? '未返回可用裁判模型' : '请获取并选择裁判模型' }}</option><option v-for="model in judgeModels" :key="model.id" :value="model.id">{{ model.id }}</option></select><div v-if="judgeError" class="alert error" role="alert">{{ judgeError }}</div></div></div>
+            <div class="judge-section"><label class="switch-label" for="judge-enabled"><span><strong><Sparkles :size="16" />启用模型裁判</strong><span class="field-hint">可选 · 默认关闭，结果仅作辅助意见。</span></span><input id="judge-enabled" v-model="judgeEnabled" type="checkbox" role="switch" class="switch" /></label><div v-if="judgeEnabled" class="judge-fields"><div class="alert warning"><Wallet :size="17" /><span>裁判会产生额外模型调用与费用，并接收待评审的回答。你可以使用独立密钥；不会自动获取其他密钥的模型。</span></div><label for="judge-profile">裁判使用的密钥</label><div class="input-action"><select id="judge-profile" v-model="judgeProfile"><option value="">选择一把密钥</option><option v-for="profile in profiles" :key="profile.id" :value="profile.id">{{ profile.name }} · {{ profile.protocol }}</option></select><button class="button" :disabled="!judgeProfile || judgeLoading" @click="fetchModels(true)"><LoaderCircle v-if="judgeLoading" :size="15" class="spin" />{{ judgeLoading ? '获取中' : judgeLoaded ? '重新获取裁判模型' : '获取裁判模型' }}</button></div><p v-if="judgeFetchedAt" class="small muted model-fetched">上次获取：{{ dateTime(judgeFetchedAt) }}</p><label for="judge-model">裁判模型</label><select id="judge-model" v-model="judgeModel" :disabled="!judgeModels.length"><option value="">{{ judgeLoaded && !judgeModels.length ? '未返回可用裁判模型' : '请获取并选择裁判模型' }}</option><option v-for="model in judgeModels" :key="model.id" :value="model.id">{{ model.id }}</option></select><div v-if="judgeError" class="alert error" role="alert">{{ judgeError }}</div></div></div>
           </div>
         </details>
       </div>
@@ -228,6 +256,7 @@ async function start() {
 .edit-tag { display: inline-flex; align-items: center; gap: 3px; border: 1px solid var(--primary); color: var(--primary-text); background: transparent; cursor: pointer; font-family: inherit; }
 .edit-tag:hover { background: var(--primary-soft); }
 .edited-tag { border-color: var(--warning); color: var(--warning); }
+.model-fetched { margin: 0 0 8px; }
 .push-left { margin-right: auto; }
 .common-tests { margin-bottom: 20px; }
 .common-tests .panel-heading { flex-wrap: wrap; }

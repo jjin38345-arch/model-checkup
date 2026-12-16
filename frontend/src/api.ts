@@ -1,4 +1,4 @@
-import type { AppPreferences, AppStatus, CaseEdit, Catalog, DubiasCheck, FingerprintStatus, Model, Preview, ProbeResult, Profile, QuestionPack, RunConfig, RunDetail, RunSummary, RuntimeInfo, UpdateCheck } from './types'
+import type { AppPreferences, AppStatus, CaseEdit, Catalog, DubiasCheck, FingerprintStatus, ModelList, Preview, ProbeResult, Profile, QuestionPack, RunConfig, RunDetail, RunSummary, RuntimeInfo, UpdateCheck } from './types'
 
 let csrf = ''
 export function clearSession() { csrf = '' }
@@ -54,7 +54,8 @@ export const api = {
   addProfile: (body: { name: string; key: string; protocol: string; base_url: string }) => request<Profile>('/profiles', 'POST', body),
   updateProfile: (id: string, body: { name: string; key?: string; protocol: string; base_url: string }) => request<Profile>(`/profiles/${segment(id)}`, 'PUT', body),
   deleteProfile: (id: string) => request<void>(`/profiles/${segment(id)}`, 'DELETE', undefined, true),
-  models: (id: string) => request<{ models: Model[] }>(`/profiles/${segment(id)}/models`),
+  models: (id: string) => request<ModelList>(`/profiles/${segment(id)}/models`),
+  refreshModels: (id: string) => request<ModelList>(`/profiles/${segment(id)}/models/refresh`, 'POST', {}),
   probeProfile: (id: string, body: { model: string; prompt: string }) => request<ProbeResult>(`/profiles/${segment(id)}/probe`, 'POST', body, false, 90000),
   catalog: () => request<Catalog>('/catalog'),
   packs: () => request<QuestionPack[]>('/packs'),
