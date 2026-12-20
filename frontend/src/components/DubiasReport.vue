@@ -16,10 +16,13 @@ const candidates = computed(() => (fingerprint.value?.candidates ?? []).slice(0,
 })))
 const hasProbability = computed(() => candidates.value.some(candidate => candidate.probability !== null))
 const differentName = computed(() => ranked.value && !!fingerprint.value?.name && fingerprint.value.name !== props.result.model)
-const samples = computed(() => Array.from({ length: 3 }, (_, index) => {
-  const sample = fingerprint.value?.diagnostics?.[index]
-  return { name: `样本 ${index + 1}`, accepted: sample?.accepted, parsed: sample?.parsed_numbers, minimum: sample?.minimum_numbers, expected: sample?.expected_count, reason: sample?.reason }
-}))
+// 旧报告没有逐样本诊断时保留三条未记录占位；新报告按实际尝试次数显示（3–6 条）。
+const samples = computed(() => {
+  const rows = fingerprint.value?.diagnostics || []
+  return (rows.length ? rows : Array.from({ length: 3 }, () => undefined)).map((sample, index) => ({
+    name: `样本 ${index + 1}`, accepted: sample?.accepted, parsed: sample?.parsed_numbers, minimum: sample?.minimum_numbers, expected: sample?.expected_count, reason: sample?.reason,
+  }))
+})
 const recorded = (value: number | null | undefined) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? number(value) : '未记录'
 </script>
 
@@ -32,7 +35,7 @@ const recorded = (value: number | null | undefined) => typeof value === 'number'
       <dl v-if="!compact && fingerprint" class="facts">
         <div><dt>库内置信度</dt><dd>{{ percentage(fingerprint.probability) }}</dd></div>
         <div><dt>模型家族</dt><dd>{{ fingerprint.family || '未记录' }}</dd></div>
-        <div><dt>有效样本</dt><dd>{{ recorded(fingerprint.used_outputs) }} / 3</dd></div>
+        <div><dt>有效样本</dt><dd>{{ recorded(fingerprint.used_outputs) }} 条<template v-if="fingerprint.diagnostics?.length">（尝试 {{ fingerprint.diagnostics.length }} 条）</template></dd></div>
         <div><dt>参考库</dt><dd>{{ fingerprint.reference_models ?? '—' }} 个模型 · {{ (fingerprint.built_at || '').slice(0, 10) || '日期未记录' }}</dd></div>
       </dl>
     </div>
@@ -51,7 +54,7 @@ const recorded = (value: number | null | undefined) => typeof value === 'number'
 
     <section v-if="!compact" class="diagnostics" aria-label="逐样本诊断">
       <div class="section-heading"><h4>逐样本诊断</h4><span>每条至少 80 个、且不少于目标数 55% 的有效整数</span></div>
-      <div class="table-scroll" role="region" tabindex="0" aria-label="三个样本的有效性">
+      <div class="table-scroll" role="region" tabindex="0" aria-label="逐次尝试的有效性">
         <table>
           <thead><tr><th scope="col">样本</th><th scope="col">有效性</th><th scope="col">解析数</th><th scope="col">最低要求</th><th scope="col">目标数</th><th scope="col">说明</th></tr></thead>
           <tbody>

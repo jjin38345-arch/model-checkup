@@ -1,4 +1,4 @@
-import type { AppPreferences, AppStatus, CaseEdit, Catalog, DubiasCheck, FingerprintStatus, ModelList, Preview, ProbeResult, Profile, QuestionPack, RunConfig, RunDetail, RunSummary, RuntimeInfo, UpdateCheck } from './types'
+import type { EffortLevels, AppPreferences, AppStatus, CaseEdit, Catalog, DubiasCheck, FingerprintStatus, ModelList, Preview, ProbeResult, Profile, QuestionPack, RerunPreview, RunConfig, RunDetail, RunSummary, RuntimeInfo, Schedule, ScheduleCreate, SchedulePatch, ScheduleResult, UpdateCheck } from './types'
 
 let csrf = ''
 export function clearSession() { csrf = '' }
@@ -59,6 +59,7 @@ export const api = {
   addProfile: (body: { name: string; key: string; protocol: string; base_url: string }) => request<Profile>('/profiles', 'POST', body),
   updateProfile: (id: string, body: { name: string; key?: string; protocol: string; base_url: string }) => request<Profile>(`/profiles/${segment(id)}`, 'PUT', body),
   deleteProfile: (id: string) => request<void>(`/profiles/${segment(id)}`, 'DELETE', undefined, true),
+  effortLevels: () => request<EffortLevels>('/effort-levels'),
   models: (id: string) => request<ModelList>(`/profiles/${segment(id)}/models`),
   refreshModels: (id: string) => request<ModelList>(`/profiles/${segment(id)}/models/refresh`, 'POST', {}),
   probeProfile: (id: string, body: { model: string; prompt: string }, signal?: AbortSignal) => request<ProbeResult>(`/profiles/${segment(id)}/probe`, 'POST', body, false, 90000, signal),
@@ -68,10 +69,17 @@ export const api = {
   importPack: (body: unknown) => request<QuestionPack>('/packs/import', 'POST', body),
   preview: (body: RunConfig) => request<Preview>('/runs/preview', 'POST', body),
   createRun: (body: RunConfig) => request<{ id: string }>('/runs', 'POST', body),
+  rerunPreview: (id: string) => request<RerunPreview>(`/runs/${segment(id)}/rerun-preview`),
+  rerun: (id: string, revision: string) => request<{ id: string }>(`/runs/${segment(id)}/rerun`, 'POST', { revision }),
   runs: () => request<RunSummary[]>('/runs'),
   run: (id: string) => request<RunDetail>(`/runs/${segment(id)}`),
   deleteRun: (id: string) => request<void>(`/runs/${segment(id)}`, 'DELETE', undefined, true),
   deleteRuns: (ids: string[]) => request<{ deleted: string[]; skipped: string[] }>('/runs/delete', 'POST', { ids }),
+  schedules: () => request<Schedule[]>('/schedules'),
+  createSchedule: (body: ScheduleCreate) => request<Schedule>('/schedules', 'POST', body),
+  updateSchedule: (id: string, body: SchedulePatch) => request<Schedule>(`/schedules/${segment(id)}`, 'PATCH', body),
+  deleteSchedule: (id: string) => request<void>(`/schedules/${segment(id)}`, 'DELETE', undefined, true),
+  scheduleResults: (id: string) => request<ScheduleResult[]>(`/schedules/${segment(id)}/results`),
   cancel: (id: string) => request<void>(`/runs/${segment(id)}/cancel`, 'POST', {}, true),
   retry: (id: string) => request<{ id: string; retrying: number }>(`/runs/${segment(id)}/retry`, 'POST', {}),
   review: (id: string, result: string, body: { score: number; note: string }) => request<void>(`/runs/${segment(id)}/results/${segment(result)}/review`, 'POST', body, true),

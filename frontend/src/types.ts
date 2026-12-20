@@ -15,6 +15,7 @@ export interface TestCase {
   id: string; title: string; module: string; description: string
   estimated_input_tokens: number; max_output_tokens: number
   manual?: boolean; requires_vision?: boolean; timeout_seconds?: number; editable?: boolean; edited?: boolean; title_edited?: boolean; timeout_edited?: boolean; default_timeout_seconds?: number
+  watermark?: boolean
 }
 export interface CaseEdit {
   id: string; title: string; scorer: string; edited: boolean; prompt: string; expected: unknown
@@ -25,12 +26,17 @@ export interface RunConfig {
   profile_id: string; models: string[]; case_ids: string[]; repeats: number
   max_output_tokens: number; concurrency: number; context_size: 4096 | 8192
   judge?: { profile_id: string; model: string }
+  watermark?: { mode: 'random' | 'custom'; value: string }
+  watermark_code?: string | null
+  reasoning_effort?: Record<string, string> | null
 }
-export interface Preview { requests: number; max_output_tokens: number; estimated_input_tokens: number; warnings: string[] }
+export interface EffortLevels { levels: string[]; labels: Record<string, string>; messages: string[]; models: Record<string, string[]> }
+export interface Preview { requests: number; worst_requests?: number; max_output_tokens: number; estimated_input_tokens: number; warnings: string[] }
 export type RunStatus = 'queued' | 'running' | 'completed' | 'cancelled' | 'interrupted'
 export interface RunSummary {
   id: string; status: RunStatus; created_at: string; models: string[]; total: number; completed: number
   profile_name?: string | null; profile_exists?: boolean; protocol?: Protocol | null
+  rerun_of?: string | { id: string } | null
 }
 export type ResultStatus = 'passed' | 'failed' | 'error' | 'unsupported' | 'review' | 'cancelled' | 'observed'
 export type FingerprintEngineId = 'dubias' | 'modeltrace' | 'both'
@@ -61,6 +67,8 @@ export interface TestResult {
   status: ResultStatus; score: number | null; max_score: 100; answer: string; reason: string
   metrics: { first_event_ms?: number | null; first_text_ms?: number | null; total_ms?: number | null; input_tokens?: number | null; output_tokens?: number | null; tokens_per_second?: number | null }
   attempts?: unknown[]; artifact_url?: string; fingerprint?: FingerprintResult | null; judge?: JudgeResult | null; reviews?: unknown[]; repeat?: number; previous_errors?: string[]
+  watermark_code?: string | null
+  watermark_text_found?: boolean | null
   case_snapshot?: { messages?: { role: string; content: string | { type: string; text?: string; image_url?: { url: string } }[] }[]; expected?: unknown; scorer?: string; pack_version?: string; source?: string }
 }
 export interface RunDetail extends RunSummary {
@@ -69,6 +77,59 @@ export interface RunDetail extends RunSummary {
   retry_history?: { at: string; items: number; endpoint: string; protocol: Protocol }[]
   fingerprint_engine?: FingerprintEngineId
   fingerprint_summary?: FingerprintRoundSummary[]
+}
+export interface RerunPreview {
+  config: RunConfig
+  preview: Preview
+  profile_name?: string | null
+  protocol: Protocol
+  endpoint: string
+  pack_version: string
+  fingerprint_version: string | null
+  revision: string
+}
+export type ScheduleKind = 'run' | 'probe'
+export type ScheduleStatus = 'passed' | 'failed' | 'skipped_locked' | 'skipped_offline' | 'skipped_busy' | 'cancelled'
+export interface ScheduleResult {
+  id?: string
+  at: string
+  status: ScheduleStatus
+  reason?: string | null
+  error?: string | null
+  total_ms?: number | null
+  run_id?: string | null
+}
+export interface Schedule {
+  id: string
+  name: string
+  kind: ScheduleKind
+  enabled: boolean
+  interval_minutes: number
+  max_results: number
+  next_run_at: string | null
+  last_run_at: string | null
+  last_status: ScheduleStatus | null
+  source_run_id?: string | null
+  profile_id?: string | null
+  model?: string | null
+  config?: RunConfig | null
+  history?: ScheduleResult[]
+}
+export interface ScheduleCreate {
+  name: string
+  kind: ScheduleKind
+  interval_minutes: number
+  enabled: boolean
+  max_results: number
+  source_run_id?: string
+  profile_id?: string
+  model?: string
+}
+export interface SchedulePatch {
+  name?: string
+  interval_minutes?: number
+  enabled?: boolean
+  max_results?: number
 }
 export interface FingerprintRoundSummary {
   model: string; case_id: string; engine: 'dubias' | 'modeltrace'; rounds: number; decided: number

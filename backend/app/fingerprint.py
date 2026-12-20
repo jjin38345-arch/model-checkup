@@ -56,9 +56,15 @@ class FingerprintEngine:
         engine = mode.get("engine", "dubias")
         return {"engine": engine if engine in ENGINES else "dubias", "tokenizer_probe": bool(mode.get("tokenizer_probe"))}
 
-    def requests_per_case(self) -> int:
+    def base_requests_per_case(self) -> int:
+        """Before any retries or adaptive sampling: three fingerprint prompts per engine."""
         mode = self.mode()
         return (6 if mode["engine"] == "both" else 3) + (TOKENIZER_MAX_REQUESTS if mode["tokenizer_probe"] else 0)
+
+    def requests_per_case(self) -> int:
+        """Worst-case HTTP attempts, including adaptive fingerprint sampling and tokenizer retries."""
+        mode = self.mode()
+        return (12 if mode["engine"] == "both" else 6) + (2 * TOKENIZER_MAX_REQUESTS if mode["tokenizer_probe"] else 0)
 
     # ----- snapshots
     def _modeltrace_snapshot(self) -> dict:
@@ -69,16 +75,33 @@ class FingerprintEngine:
         snapshot["challenges"] = [
             {"name": item["id"], "prompt": item["prompt"], "max_tokens": MAX_TOKENS,
              "expected_count": item["expected_count"]}
-            for item in upstream.generate_challenges(3)
+            for item in upstream.generate_challenges(6)
         ]
         return snapshot
 
     def _dubias_snapshot(self) -> dict:
         snapshot = self.dubias.snapshot()
+        generated, seen = [], set()
+        # Dubias intentionally caps one generator batch at three. Fill a second
+        # batch when it provides new lengths, but keep a valid three-prompt pool
+        # when a deterministic generator (or test double) repeats its batch.
+        for _ in range(8):
+            if len(generated) >= 6:
+                break
+            previous = len(generated)
+            for item in dubias.generate_challenges(3):
+                if item["expected_count"] in seen:
+                    continue
+                seen.add(item["expected_count"])
+                generated.append(item)
+                if len(generated) == 6:
+                    break
+            if len(generated) == previous:
+                break
         snapshot["challenges"] = [
             {"name": f"dubias-{index + 1}", "prompt": item["prompt"], "max_tokens": DUBIAS_MAX_TOKENS,
              "expected_count": item["expected_count"]}
-            for index, item in enumerate(dubias.generate_challenges(3))
+            for index, item in enumerate(generated)
         ]
         return snapshot
 
@@ -103,7 +126,8 @@ class FingerprintEngine:
     @staticmethod
     def _challenge_list(snapshot: dict) -> list[dict]:
         require(type(snapshot) is dict, "Invalid fingerprint snapshot")
-        challenges = array(snapshot.get("challenges"), 3)
+        challenges = array(snapshot.get("challenges"), maximum=6)
+        require(3 <= len(challenges) <= 6, "Fingerprint challenge pool must contain 3 to 6 prompts")
         dubias_mode = snapshot.get("engine") == "dubias"
         for challenge in challenges:
             obj(challenge, "name prompt max_tokens expected_count")
@@ -111,11 +135,12 @@ class FingerprintEngine:
             text(challenge["prompt"], 4096)
             require(challenge["max_tokens"] == (DUBIAS_MAX_TOKENS if dubias_mode else MAX_TOKENS), "Invalid challenge token budget")
             integer(challenge["expected_count"], *((292, 332) if dubias_mode else (308, 342)))
-        require(len({c["name"] for c in challenges}) == 3
-                and len({c["expected_count"] for c in challenges}) == 3, "Challenges must be independent")
+        require(len({c["name"] for c in challenges}) == len(challenges)
+                and len({c["expected_count"] for c in challenges}) == len(challenges), "Challenges must be independent")
         return challenges
 
     def challenges(self, snapshot: dict) -> list[dict]:
+        """Return the complete frozen challenge pool (3 prompts in legacy snapshots)."""
         engine = self._engine(snapshot)
         if engine == "both":
             return self.challenges(snapshot["dubias"]) + self.challenges(snapshot["modeltrace"])
@@ -125,14 +150,46 @@ class FingerprintEngine:
             self.store.bank_for_snapshot(snapshot)
         return copy.deepcopy(self._challenge_list(snapshot))
 
+    def initial_challenges(self, snapshot: dict) -> list[dict]:
+        """Return the first three prompts for each engine in this round."""
+        engine = self._engine(snapshot)
+        if engine == "both":
+            return (self.initial_challenges(snapshot["dubias"])
+                    + self.initial_challenges(snapshot["modeltrace"]))
+        return copy.deepcopy(self._challenge_list(snapshot)[:3])
+
+    def additional_challenges(self, snapshot: dict) -> list[dict]:
+        """最多再取三条独立挑战，用于补足无效或缺失的样本。"""
+        engine = self._engine(snapshot)
+        if engine == "both":
+            raise ValueError("请先选择双引擎中的具体指纹引擎")
+        if engine == "dubias":
+            self.dubias.scorer_for_snapshot(snapshot)
+        else:
+            self.store.bank_for_snapshot(snapshot)
+        return copy.deepcopy(self._challenge_list(snapshot)[3:6])
+
+    def challenge_groups(self, snapshot: dict) -> list[tuple[str, dict]]:
+        """返回本次测试各独立指纹引擎及其冻结数据快照。"""
+        engine = self._engine(snapshot)
+        if engine == "both":
+            return [("dubias", snapshot["dubias"]), ("modeltrace", snapshot["modeltrace"])]
+        return [(engine, snapshot)]
+
     # ----- scoring
     def classify(self, outputs: list[str], snapshot: dict) -> dict:
         require(type(outputs) is list and all(type(s) is str for s in outputs), "outputs 必须是按挑战顺序的字符串")
         engine = self._engine(snapshot)
         if engine == "both":
-            require(len(outputs) <= 6, "两个引擎最多 6 条回答")
-            first = self._classify_dubias(outputs[:3], snapshot["dubias"])
-            second = self._classify_modeltrace(outputs[3:6], snapshot["modeltrace"])
+            # 双引擎聚合评分按每个引擎自己的冻结挑战池长度切分（3–6 条不等）。
+            # 旧快照是 3+3，新快照是 6+6；不对称池也按池长切分，绝不按总数硬切。
+            first_pool = len(self._challenge_list(snapshot["dubias"]))
+            second_pool = len(self._challenge_list(snapshot["modeltrace"]))
+            require(len(outputs) <= first_pool + second_pool, "双引擎最多接收 6+6 条回答")
+            # 按 challenges(snapshot) 的顺序：Dubias 的整池在前，ModelTrace 的整池在后。
+            # 按各池自己的长度切分；绝不能再按总长度 <=6 硬切 3+3（不对称池会错配）。
+            first = self._classify_dubias(outputs[:first_pool], snapshot["dubias"])
+            second = self._classify_modeltrace(outputs[first_pool:first_pool + second_pool], snapshot["modeltrace"])
             answer = {"engine": "both", "version": snapshot["id"], "dubias": first, "modeltrace": second,
                       "verdict": first["verdict"], "used_outputs": first["used_outputs"] + second["used_outputs"],
                       "reason": f"Dubias：{first['reason']}\nModelTrace：{second['reason']}"}
@@ -146,10 +203,9 @@ class FingerprintEngine:
     def _classify_dubias(self, outputs: list[str], snapshot: dict) -> dict:
         scorer = self.dubias.scorer_for_snapshot(snapshot)
         challenges = self._challenge_list(snapshot)
-        require(len(outputs) <= 3, "outputs 必须是按挑战顺序的至多 3 条字符串；不自动重试或补充调用")
+        require(len(outputs) <= len(challenges), "outputs 必须与已尝试的挑战顺序对应")
         items, diagnostics = [], []
-        for index, challenge in enumerate(challenges):
-            output = outputs[index] if index < len(outputs) else ""
+        for index, (challenge, output) in enumerate(zip(challenges, outputs)):
             expected = challenge["expected_count"]
             minimum = max(80, math.ceil(expected * 0.55))
             safe = _bounded(output)
@@ -159,7 +215,10 @@ class FingerprintEngine:
                                 "minimum_numbers": minimum, "expected_count": expected, "accepted": accepted,
                                 "reason": "响应超过安全大小上限" if not safe else
                                 ("有效整数不足或拒答/截断" if not accepted else "符合有效长度要求")})
-            items.append({"text": output if safe else "", "expected_count": expected})
+            if accepted and len(items) < 3:
+                items.append({"text": output, "expected_count": expected})
+        if not items:
+            items.append({"text": "", "expected_count": challenges[0]["expected_count"]})
         analysis = scorer.analyze(items, False)
         used = analysis["used_outputs"]
         models = len(scorer.models)
@@ -168,6 +227,8 @@ class FingerprintEngine:
         decision = analysis["decision"]
         verdict = {"scored": "ranked", "partial": "partial", "not_model": "not_model"}.get(decision, "insufficient")
         name, probability = analysis["prediction_name"] or None, analysis["probability"]
+        if verdict not in {"ranked", "partial"}:
+            name = None  # 上游占位串（"Not a model reply"/"Not scored"）不是型号
         family = analysis["family_prediction_name"] or None
         if verdict == "ranked":
             reason = (f"参考库内最像 {name}（{family or '家族未记录'}），库内置信度 {probability:.1%}；"
@@ -189,10 +250,9 @@ class FingerprintEngine:
     def _classify_modeltrace(self, outputs: list[str], snapshot: dict) -> dict:
         bank = self.store.bank_for_snapshot(snapshot)
         challenges = self._challenge_list(snapshot)
-        require(len(outputs) <= 3, "outputs 必须是按挑战顺序的至多 3 条字符串；不自动重试或补充调用")
+        require(len(outputs) <= len(challenges), "outputs 必须与已尝试的挑战顺序对应")
         items, diagnostics = [], []
-        for index, challenge in enumerate(challenges):
-            output = outputs[index] if index < len(outputs) else ""
+        for index, (challenge, output) in enumerate(zip(challenges, outputs)):
             expected = challenge["expected_count"]
             minimum = max(80, math.ceil(expected * 0.55))
             # Bounds are a resource safety boundary, not an alternative parser.
@@ -204,8 +264,9 @@ class FingerprintEngine:
                                 "minimum_numbers": minimum, "expected_count": expected, "accepted": accepted,
                                 "reason": "响应超过安全大小上限" if oversized else
                                 ("有效整数不足或拒答/截断" if not accepted else "符合原引擎有效长度要求")})
-            items.append({"text": "" if oversized else output, "expected_count": expected})
-        used = sum(item["accepted"] for item in diagnostics)
+            if accepted and len(items) < 3:
+                items.append({"text": output, "expected_count": expected})
+        used = len(items)
         base = {"engine": "modeltrace", "version": snapshot["version"], "data_commit": snapshot["data_commit"],
                 "code_commit": snapshot["code_commit"], "score_note": SCORE_NOTE,
                 "used_outputs": used, "diagnostics": diagnostics,

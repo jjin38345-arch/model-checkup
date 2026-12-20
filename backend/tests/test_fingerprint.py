@@ -100,7 +100,7 @@ def test_challenges_use_original_generator_once(engine, monkeypatch):
     assert all("355" in c["prompt"] and "禁止调用" in c["prompt"] for c in challenges)
     challenges[0]["prompt"] = "mutated"
     assert engine.challenges(snapshot)[0]["prompt"] == source[0]["prompt"]
-    generate.assert_called_once_with(3)
+    generate.assert_called_once_with(6)
     json.dumps(snapshot, allow_nan=False)
 
 
@@ -159,7 +159,7 @@ def test_original_55_percent_threshold(engine):
     assert result["diagnostics"][0]["minimum_numbers"] == minimum
 
 
-@pytest.mark.parametrize("outputs", [[1], ["a"] * 4, "not-a-list"])
+@pytest.mark.parametrize("outputs", [[1], ["a"] * 7, "not-a-list"])
 def test_bad_output_contract(engine, outputs):
     with pytest.raises(ValueError):
         engine.classify(outputs, engine.snapshot())

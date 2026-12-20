@@ -80,13 +80,16 @@ def build_frontend(npm):
 
 
 def check_versions():
-    """发布前确认各处版本号一致：pyproject、状态接口、compose 镜像、前端 package.json。"""
+    """发布前确认各处版本号一致：pyproject、状态接口、compose 镜像、前端 package.json 与 package-lock.json。"""
     import json, re
     version = tomllib.loads((ROOT / "backend" / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    lock = json.loads((ROOT / "frontend" / "package-lock.json").read_text(encoding="utf-8"))
     found = {
         "backend/app/main.py": re.search(r'"version": "([^"]+)"', (ROOT / "backend" / "app" / "main.py").read_text(encoding="utf-8")).group(1),
         "compose.yml": re.search(r"image: local/model-bench:(\S+)", (ROOT / "compose.yml").read_text(encoding="utf-8")).group(1),
         "frontend/package.json": json.loads((ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))["version"],
+        "frontend/package-lock.json": lock.get("version"),
+        "frontend/package-lock.json (packages[''])": (lock.get("packages") or {}).get("", {}).get("version"),
     }
     wrong = {k: v for k, v in found.items() if v != version}
     if wrong:

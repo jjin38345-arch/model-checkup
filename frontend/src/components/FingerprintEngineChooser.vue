@@ -13,7 +13,7 @@ const loading = ref(true)
 const saving = ref(false)
 const error = ref('')
 const options: { id: FingerprintEngineId; title: string; detail: string }[] = [
-  { id: 'dubias', title: 'Dubias', detail: '默认 · 17 个家族、84 个模型，库外模型也会给出「最像」的候选' },
+  { id: 'dubias', title: 'Dubias', detail: '默认 · 16 个家族、84 个模型，库外模型也会给出「最像」的候选' },
   { id: 'modeltrace', title: 'ModelTrace', detail: '只含 GPT、Claude 两个家族，库外模型直接拒判' },
   { id: 'both', title: '两个都跑', detail: '结果上下并排；请求和费用是单个引擎的两倍' },
 ]

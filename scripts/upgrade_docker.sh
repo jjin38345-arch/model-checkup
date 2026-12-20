@@ -9,7 +9,7 @@
 # 升级前顺便备份数据卷到 项目\backups\：
 #   wsl -d Ubuntu -- env BACKUP=1 bash "/mnt/<盘符>/<项目路径>/scripts/upgrade_docker.sh"
 # 构建时 pip/npm 下载依赖连不上网，可走宿主机代理（代理需允许局域网连接；拉取基础镜像不受它影响）：
-#   wsl -d Ubuntu -- env BUILD_PROXY=http://host.docker.internal:7897 bash "/mnt/<盘符>/<项目路径>/scripts/upgrade_docker.sh"
+#   wsl -d Ubuntu -- env BUILD_PROXY=http://host.docker.internal:7890 bash "/mnt/<盘符>/<项目路径>/scripts/upgrade_docker.sh"
 set -euo pipefail
 
 PROJECT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -52,7 +52,7 @@ else
       echo "[失败] 拉不下基础镜像 $base，旧版本 ${OLD_IMAGE:-} 仍在运行，数据未改动。"
       echo "拉取镜像由 Docker Desktop 负责，BUILD_PROXY 对它无效。请在 Docker Desktop："
       echo "  Settings → Resources → Proxies 打开 Manual proxy configuration，"
-      echo "  HTTP/HTTPS 都填 http://127.0.0.1:7897（不通就改成 http://host.docker.internal:7897，并让代理允许局域网连接），"
+      echo "  HTTP/HTTPS 都填 http://127.0.0.1:7890（不通就改成 http://host.docker.internal:7890，并让代理允许局域网连接），"
       echo "  Apply & restart 后重跑本脚本。"
       exit 1
     fi

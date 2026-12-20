@@ -49,6 +49,7 @@
       "scorer": "html_anim",
       "max_output_tokens": 8192,
       "manual": true,
+      "watermark": true,
       "requires_vision": false,
       "estimated_input_tokens": 53,
       "source": "用户提供的题目",

@@ -35,7 +35,7 @@ def engine(tmp_path, mode="dubias", probe=False):
 
 def test_vendored_files_match_provenance():
     provenance = json.loads((VENDOR / "provenance.json").read_text("utf-8"))
-    assert provenance["code_commit"] == "dbd87fdc57e20a7f4409e54f24009154968ee680"
+    assert provenance["code_commit"] == "103600fbfaab6fc03487810d52a11ab918a3ee0b"
     for name, entry in provenance["files"].items():
         assert hashlib.sha256((VENDOR / name).read_bytes()).hexdigest() == entry["vendored_sha256"], name
     assert (VENDOR / "LICENSE").read_text("utf-8").startswith("MIT License")
@@ -66,7 +66,7 @@ def test_challenges_follow_upstream_ranges():
 def test_bundled_status_and_snapshot(tmp_path):
     store = DubiasStore(tmp_path)
     status = store.status()
-    assert status["engine"] == "dubias" and len(status["coverage"]) == 83
+    assert status["engine"] == "dubias" and len(status["coverage"]) == 84
     assert {f["name"] for f in status["families"]} >= {"GPT", "Claude", "Gemini", "DeepSeek", "Qwen"}
     snapshot = store.snapshot()
     assert snapshot["id"] == "db-" + hashlib.sha256(DETECTOR_RAW).hexdigest() == status["active"]
@@ -119,7 +119,7 @@ def test_update_activate_rollback_and_delete(tmp_path, monkeypatch):
     raw, detector = revised()
     requested = serve(monkeypatch, raw, detector, fail_first=True)
     check = store.check()
-    assert check["status"] == "available" and check["remote"]["models"] == 83
+    assert check["status"] == "available" and check["remote"]["models"] == 84
     status = store.update()
     new = "db-" + hashlib.sha256(detector).hexdigest()
     assert status["active"] == new and len(status["versions"]) == 2
@@ -196,12 +196,14 @@ def test_dubias_classify_matches_vendor(tmp_path, monkeypatch):
     assert result["verdict"] == "ranked" and result["name"] == vendor["prediction_name"] == "claude-opus-4.8"
     assert result["family"] == "Claude" and math.isclose(result["probability"], vendor["probability"], rel_tol=1e-12)
     assert [c["id"] for c in result["candidates"]] == [r["model"] for r in vendor["results"][:10]]
-    assert len(result["candidates"]) == 10 and result["reference_models"] == 83 and "不是身份证明" in result["reason"]
+    assert len(result["candidates"]) == 10 and result["reference_models"] == 84 and "不是身份证明" in result["reason"]
     partial = eng.classify([case["outputs"][0]["text"], "拒绝", ""], snapshot)
     assert partial["verdict"] == "partial" and partial["probability"] is None
-    assert eng.classify(["", "", ""], snapshot)["verdict"] == "insufficient"
+    insufficient = eng.classify(["", "", ""], snapshot)
+    assert insufficient["verdict"] == "insufficient" and insufficient["name"] is None
     ordered = ", ".join(str(n) for n in range(1, 301))
-    assert eng.classify([ordered] * 3, snapshot)["verdict"] == "not_model"
+    not_model = eng.classify([ordered] * 3, snapshot)
+    assert not_model["verdict"] == "not_model" and not_model["name"] is None
     assert eng.classify(["9" * 40000, "", ""], snapshot)["diagnostics"][0]["reason"] == "响应超过安全大小上限"
 
 
@@ -211,13 +213,14 @@ def test_both_engines_and_request_counts(tmp_path, monkeypatch):
     eng = engine(tmp_path, "both", probe=True)
     snapshot = eng.snapshot()
     challenges = eng.challenges(snapshot)
-    assert len(challenges) == 6 and snapshot["id"].count("+") == 1 and snapshot["tokenizer_probe"] is True
-    assert eng.requests_per_case() == 6 + fp.TOKENIZER_MAX_REQUESTS
+    assert len(challenges) == 9 and len(eng.initial_challenges(snapshot)) == 6
+    assert snapshot["id"].count("+") == 1 and snapshot["tokenizer_probe"] is True
+    assert eng.requests_per_case() == 12 + 2 * fp.TOKENIZER_MAX_REQUESTS
     texts = [o["text"] for o in case["outputs"]]
     result = eng.classify(texts + texts, snapshot)
     assert result["engine"] == "both" and result["dubias"]["name"] == "claude-sonnet-5"
     assert result["modeltrace"]["engine"] == "modeltrace" and result["reason"].startswith("Dubias：")
-    assert engine(tmp_path, "modeltrace").requests_per_case() == 3
+    assert engine(tmp_path, "modeltrace").requests_per_case() == 6
     assert engine(tmp_path, "modeltrace").snapshot()["engine"] == "modeltrace"
 
 
@@ -366,10 +369,11 @@ def test_run_with_tokenizer_probe_and_engine_settings(tmp_path):
         assert client.patch("/api/settings", headers=headers, json={"fingerprint_engine": "everything"}).status_code == 422
         profile = client.post("/api/profiles", headers=headers, json={"name": "x", "base_url": "https://api.example.com/v1", "key": "sk-not-real"}).json()
         body = {"profile_id": profile["id"], "models": ["gpt-5.5"], "case_ids": ["fingerprint.modeltrace"]}
-        assert client.post("/api/runs/preview", headers=headers, json=body).json()["requests"] == 3
+        preview = client.post("/api/runs/preview", headers=headers, json=body).json()
+        assert preview["requests"] == 3 and preview["worst_requests"] == 6
         client.patch("/api/settings", headers=headers, json={"fingerprint_engine": "both", "tokenizer_probe": True})
         preview = client.post("/api/runs/preview", headers=headers, json=body).json()
-        assert preview["requests"] == 6 + fp.TOKENIZER_MAX_REQUESTS and any("分词器" in w for w in preview["warnings"])
+        assert preview["requests"] == 6 + fp.TOKENIZER_MAX_REQUESTS and preview["worst_requests"] == 12 + 2 * fp.TOKENIZER_MAX_REQUESTS and any("分词器" in w for w in preview["warnings"])
         client.patch("/api/settings", headers=headers, json={"fingerprint_engine": "dubias"})
         rid = client.post("/api/runs", headers=headers, json=body).json()["id"]
         client.get(f"/api/runs/{rid}/events")

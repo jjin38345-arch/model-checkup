@@ -116,10 +116,18 @@ class Vault:
         now = time.monotonic()
         for sid in list(self.sessions):
             if self.sessions[sid].expires_at < now:
+                self.sessions[sid].key = b""
                 del self.sessions[sid]
         if not token:
             return None
         return self.sessions.get(hashlib.sha256(token.encode()).hexdigest())
+
+    def is_active(self, session):
+        return bool(session.key) and self.sessions.get(session.token_hash) is session and session.expires_at > time.monotonic()
+
+    def active_session(self):
+        self.get_session(None)
+        return next((session for session in self.sessions.values() if self.is_active(session)), None)
 
     def check_csrf(self, session, value):
         return bool(value) and hmac.compare_digest(session.csrf, value)

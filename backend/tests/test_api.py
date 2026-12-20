@@ -163,6 +163,21 @@ def test_profile_in_use_cannot_be_edited(client, judge):
         client.app.state.runner.tasks.pop("busy")
 
 
+def test_profile_referenced_by_schedule_explains_locked_edit_and_delete(client):
+    headers = unlock(client)
+    profile = client.post("/api/profiles", headers=headers, json={"name": "scheduled", "key": "sk-not-real-2222", "protocol": "chat", "base_url": "https://api.example.com"}).json()
+    created = client.post("/api/schedules", headers=headers, json={"name": "probe", "kind": "probe", "interval_minutes": 60, "enabled": False, "profile_id": profile["id"], "model": "mock-model"})
+    assert created.status_code == 201
+    plan = created.json()
+    # 暂停/改名/改间隔都不能解除引用：提示只说先删除计划。
+    assert client.patch(f"/api/schedules/{plan['id']}", headers=headers, json={"name": "renamed", "interval_minutes": 90}).status_code == 200
+    edit = client.put(f"/api/profiles/{profile['id']}", headers=headers, json={"name": "new", "key": "", "protocol": "chat", "base_url": "https://api.example.com"})
+    assert edit.status_code == 409 and edit.json()["detail"] == "有定时计划引用此密钥；请先删除相关计划，再进行编辑"
+    delete = client.delete(f"/api/profiles/{profile['id']}", headers=headers)
+    assert delete.status_code == 409 and delete.json()["detail"] == "有定时计划引用此密钥；请先删除相关计划，再删除密钥"
+    assert client.delete(f"/api/schedules/{plan['id']}", headers=headers).status_code == 204
+    assert client.put(f"/api/profiles/{profile['id']}", headers=headers, json={"name": "new", "key": "", "protocol": "chat", "base_url": "https://api.example.com"}).status_code == 200
+
 def test_display_and_proxy_settings_are_local_and_opt_in(client):
     assert client.get("/api/settings").status_code == 401
     headers = unlock(client)
@@ -250,6 +265,21 @@ def test_maintenance_rejects_active_tests(client):
         assert client.post("/api/vault/change-password", headers=headers, json={"old_password": "local-test-password", "new_password": "local-new-test-password"}).status_code == 409
     finally:
         client.app.state.runner.tasks.pop("working")
+
+
+def test_manual_probe_does_not_block_unrelated_idle_guards(client):
+    """手动探活进行中只跳过到期计划；改题等无关操作仍应成功。"""
+    headers = unlock(client)
+    schedules = client.app.state.schedules
+    schedules.begin_manual_probe()
+    try:
+        row = client.get("/api/catalog").json()["cases"][0]
+        before = client.get(f"/api/cases/{row['id']}/edit").json()
+        response = client.put(f"/api/cases/{row['id']}/edit", headers=headers,
+                              json={"title": before["title"], "prompt": before["prompt"], "expected": before["expected"]})
+        assert response.status_code == 200
+    finally:
+        schedules.end_manual_probe()
 
 
 def test_docker_runtime_reports_mapping_without_trying_to_change_host(tmp_path):
@@ -383,3 +413,15 @@ def test_html_artifact_is_sandboxed_and_reviewable(tmp_path):
         assert reviewed.status_code == 200
         preview = client.post("/api/runs/preview", headers=headers, json={"profile_id": profile["id"], "models": ["mock-model"], "case_ids": ["svg.pelican"], "max_output_tokens": 2048}).json()
         assert preview["max_output_tokens"] == 8192
+
+
+def test_rerun_route_requires_revision_and_rejects_stale_confirmation(client):
+    headers = unlock(client)
+    profile = client.post("/api/profiles", headers=headers, json={"name": "mock", "base_url": "https://api.example.com/v1", "key": "sk-not-real-1111"}).json()
+    source = client.post("/api/runs", headers=headers, json={"profile_id": profile["id"], "models": ["mock-model"], "case_ids": ["ability.candy"]}).json()["id"]
+    client.get(f"/api/runs/{source}/events")
+    assert client.get(f"/api/runs/{source}/rerun-preview").status_code == 200
+    assert client.post(f"/api/runs/{source}/rerun", headers=headers).status_code == 422
+    assert client.post(f"/api/runs/{source}/rerun", headers=headers, json={}).status_code == 422
+    assert client.post(f"/api/runs/{source}/rerun", headers=headers, json={"revision": "0" * 64}).status_code == 409
+    assert len(client.get("/api/runs").json()) == 1

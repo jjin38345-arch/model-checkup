@@ -27,6 +27,9 @@ class Storage:
                 CREATE TABLE IF NOT EXISTS runs (
                     id TEXT PRIMARY KEY, document TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1
                 );
+                CREATE TABLE IF NOT EXISTS schedules (
+                    id TEXT PRIMARY KEY, document TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1
+                );
             """)
             self.connection.commit()
 
@@ -108,3 +111,27 @@ class Storage:
     def close(self):
         with self.lock:
             self.connection.close()
+
+    def schedules(self):
+        with self.lock:
+            return [json.loads(row[0]) for row in self.connection.execute('SELECT document FROM schedules ORDER BY rowid')]
+
+    def schedule(self, schedule_id):
+        with self.lock:
+            row = self.connection.execute('SELECT document FROM schedules WHERE id=?', (schedule_id,)).fetchone()
+            return json.loads(row[0]) if row else None
+
+    def save_schedule(self, document, expected_revision=None):
+        with self.lock, self.connection:
+            encoded = json.dumps(document, ensure_ascii=False, allow_nan=False)
+            if expected_revision is None:
+                self.connection.execute('INSERT INTO schedules(id,document) VALUES (?,?)', (document['id'], encoded))
+            else:
+                changed = self.connection.execute('UPDATE schedules SET document=?, revision=revision+1 WHERE id=? AND revision=?', (encoded, document['id'], expected_revision)).rowcount
+                if changed != 1:
+                    return False
+            return True
+
+    def delete_schedule(self, schedule_id):
+        with self.lock, self.connection:
+            self.connection.execute('DELETE FROM schedules WHERE id=?', (schedule_id,))

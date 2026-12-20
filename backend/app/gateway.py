@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from .effort import MESSAGES_EFFORTS
 from .endpoints import normalize_base_url
 
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
@@ -235,11 +236,11 @@ def _build_payload(model: str, protocol: str, messages: list[dict], max_tokens: 
     if protocol not in {"chat", "responses", "messages"}:
         raise GatewayError("unsupported")
     if reasoning_effort is not None:
-        # Only the OpenAI protocols carry a reasoning-effort string; never fake it for Messages.
-        if protocol == "messages":
-            raise GatewayError("unsupported")
+        # OpenAI 协议用 reasoning_effort / reasoning.effort；Anthropic Messages 用 output_config.effort（仅低到最高五档）。
         if not isinstance(reasoning_effort, str) or not _EFFORT_RE.match(reasoning_effort):
             raise GatewayError("invalid_response")
+        if protocol == "messages" and reasoning_effort not in MESSAGES_EFFORTS:
+            raise GatewayError("unsupported")
     # max_tokens=None omits the output limit (tokenizer probes, like upstream Dubias); Messages always needs one.
     if not isinstance(model, str) or not model or len(model) > 512 or (max_tokens is None and protocol == "messages") \
             or (max_tokens is not None and (type(max_tokens) is not int or not 1 <= max_tokens <= 32768)):
@@ -310,6 +311,8 @@ def _build_payload(model: str, protocol: str, messages: list[dict], max_tokens: 
     if reasoning_effort is not None:
         if protocol == "responses":
             payload["reasoning"] = {"effort": reasoning_effort}
+        elif protocol == "messages":
+            payload["output_config"] = {"effort": reasoning_effort}
         else:
             payload["reasoning_effort"] = reasoning_effort
     if protocol == "responses":

@@ -33,9 +33,10 @@ const originalReasons = computed(() => Array.from(new Set([
   .filter(reason => reason !== outcome.value.detail))
 
 // Empty sample slots remain explicitly unrecorded; never infer successful samples.
-const samples = computed(() => Array.from({ length: 3 }, (_, index) => {
-  const sample = fingerprint.value?.diagnostics?.[index]
-  return {
+// 旧报告没有逐样本诊断时保留三条未记录占位；新报告按实际尝试次数显示（3–6 条）。
+const samples = computed(() => {
+  const rows = fingerprint.value?.diagnostics || []
+  return (rows.length ? rows : Array.from({ length: 3 }, () => undefined)).map((sample, index) => ({
     name: `样本 ${index + 1}`,
     code: sample?.name,
     accepted: sample?.accepted,
@@ -43,8 +44,8 @@ const samples = computed(() => Array.from({ length: 3 }, (_, index) => {
     minimum: sample?.minimum_numbers,
     expected: sample?.expected_count,
     reason: sample?.reason,
-  }
-}))
+  }))
+})
 
 function recordedCount(value: number | null | undefined): string {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
@@ -106,7 +107,7 @@ function recordedCount(value: number | null | undefined): string {
         <h4>逐样本诊断</h4>
         <span>缺失信息显示为未记录</span>
       </div>
-      <div class="diagnostic-scroll" role="region" aria-label="三个样本的有效性与解析数量" tabindex="0">
+      <div class="diagnostic-scroll" role="region" aria-label="逐次尝试的有效性与解析数量" tabindex="0">
         <table class="diagnostic-table">
           <thead>
             <tr>

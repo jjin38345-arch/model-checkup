@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ArrowRight, Check, ChevronDown, CircleHelp, Clock3, FlaskConical, Gauge, Info, KeyRound, Layers3, LoaderCircle, PencilLine, Plus, Search, ShieldCheck, Sparkles, Wallet } from 'lucide-vue-next'
-import type { Catalog, Model, Preview, Profile, RunConfig } from '../types'
+import type { Catalog, EffortLevels, Model, Preview, Profile, RunConfig } from '../types'
 import { api } from '../api'
 import { dateTime, errorMessage, number } from '../utils'
 import CaseEditor from './CaseEditor.vue'
+import EffortSelect from './EffortSelect.vue'
 import ModalDialog from './ModalDialog.vue'
 const props = defineProps<{ profiles: Profile[]; catalog: Catalog | null; loading: boolean }>()
 const emit = defineEmits<{ manageKeys: []; started: [id: string]; retry: []; catalogChanged: []; modelsChanged: []; notify: [message: string] }>()
@@ -47,6 +48,10 @@ const repeats = ref(1)
 const maxOutput = ref(2048)
 const concurrency = ref(1)
 const contextSize = ref<4096 | 8192>(4096)
+const reasoningEfforts = ref<Record<string, string>>(Object.create(null))
+const effortLevels = ref<EffortLevels | null>(null)
+const watermarkMode = ref<'random' | 'custom'>('random')
+const watermarkValue = ref('')
 const judgeEnabled = ref(false)
 const judgeProfile = ref('')
 const judgeModel = ref('')
@@ -87,7 +92,10 @@ function cachedModels(profile: Profile | undefined): Model[] {
 watch(() => props.profiles.find(p => p.id === profileId.value), (profile, previous) => {
   const switched = previous?.id !== profile?.id
   // 只有真正切换密钥才作废旧请求；刷新缓存后 profiles 被替换不应打断进行中的获取。
-  if (switched) { modelGeneration++; selectedModels.value = []; modelSearch.value = ''; modelLoading.value = false }
+  if (switched) {
+    modelGeneration++; selectedModels.value = []; modelSearch.value = ''; modelLoading.value = false
+    reasoningEfforts.value = Object.create(null)
+  }
   const list = cachedModels(profile)
   if (profile?.model_cache) {
     models.value = list; modelLoaded.value = true; modelFetchedAt.value = profile.model_cache.fetched_at
@@ -110,11 +118,19 @@ watch(() => props.catalog, catalog => {
   caseIds.value = catalogInitialized ? caseIds.value.filter(id => catalog.cases.some(c => c.id === id)) : []
   catalogInitialized = true
 }, { immediate: true })
+const activeProtocol = computed(() => props.profiles.find(p => p.id === profileId.value)?.protocol ?? 'chat')
+watch(activeProtocol, protocol => {
+  if (protocol !== 'messages') return
+  for (const [model, level] of Object.entries(reasoningEfforts.value)) {
+    // 档位参考尚未加载或请求失败时保留用户的选择，交由选择框本身与后端校验处理。
+    if (effortLevels.value && !effortLevels.value.messages.includes(level)) delete reasoningEfforts.value[model]
+  }
+})
 const filteredModels = computed(() => models.value.filter(m => m.id.toLowerCase().includes(modelSearch.value.trim().toLowerCase())))
 const selectedCases = computed(() => props.catalog?.cases.filter(c => caseIds.value.includes(c.id)) || [])
 const selectedModules = computed(() => new Set(selectedCases.value.map(c => c.module)).size)
 const plannedTests = computed(() => selectedModels.value.length * caseIds.value.length * repeats.value)
-const canPreview = computed(() => !busy.value && !!props.catalog && !!profileId.value && selectedModels.value.length > 0 && caseIds.value.length > 0 && Number.isInteger(maxOutput.value) && maxOutput.value >= 128 && maxOutput.value <= 8192 && (!judgeEnabled.value || (!!judgeProfile.value && !!judgeModel.value)))
+const canPreview = computed(() => !busy.value && !starting.value && !!props.catalog && !!profileId.value && selectedModels.value.length > 0 && caseIds.value.length > 0 && Number.isInteger(maxOutput.value) && maxOutput.value >= 128 && maxOutput.value <= 8192 && (!judgeEnabled.value || (!!judgeProfile.value && !!judgeModel.value)))
 const profileName = (id: string) => props.profiles.find(p => p.id === id)?.name || '已移除的密钥'
 const moduleCases = (id: string) => props.catalog?.cases.filter(c => c.module === id && !commonIds.has(c.id)) || []
 const moduleSelected = (id: string) => moduleCases(id).filter(c => caseIds.value.includes(c.id)).length
@@ -142,20 +158,44 @@ async function fetchModels(judge = false) {
     if (generation === (judge ? judgeGeneration : modelGeneration)) { if (judge) judgeLoading.value = false; else modelLoading.value = false }
   }
 }
+const effectiveConfig = computed<RunConfig>(() => {
+  const config: RunConfig = { profile_id: profileId.value, models: [...selectedModels.value], case_ids: [...caseIds.value], repeats: repeats.value, max_output_tokens: maxOutput.value, concurrency: concurrency.value, context_size: contextSize.value }
+  if (judgeEnabled.value) config.judge = { profile_id: judgeProfile.value, model: judgeModel.value }
+  const efforts: Record<string, string> = Object.create(null)
+  for (const model of selectedModels.value) { const level = reasoningEfforts.value[model]; if (level) efforts[model] = level }
+  if (Object.keys(efforts).length) config.reasoning_effort = efforts
+  if (caseIds.value.includes('svg.pelican')) config.watermark = { mode: watermarkMode.value, value: watermarkMode.value === 'custom' ? watermarkValue.value.trim() : '' }
+  return config
+})
+let previewRevision = 0
+let previewRequest = 0
+watch(() => JSON.stringify([
+  effectiveConfig.value,
+  props.profiles.find(p => p.id === profileId.value)?.base_url, activeProtocol.value,
+  judgeEnabled.value ? props.profiles.find(p => p.id === judgeProfile.value) : null,
+  props.catalog?.version,
+]), () => {
+  previewRevision++; previewRequest++
+  preview.value = null; pending.value = null; confirmed.value = false; busy.value = false; error.value = ''
+}, { flush: 'sync' })
+
 async function showPreview() {
   if (!canPreview.value) return
   busy.value = true; error.value = ''; confirmed.value = false
-  const config: RunConfig = { profile_id: profileId.value, models: [...selectedModels.value], case_ids: [...caseIds.value], repeats: repeats.value, max_output_tokens: maxOutput.value, concurrency: concurrency.value, context_size: contextSize.value }
-  if (judgeEnabled.value) config.judge = { profile_id: judgeProfile.value, model: judgeModel.value }
+  const config = effectiveConfig.value
+  const revision = previewRevision
+  const request = ++previewRequest
   const generation = modelGeneration
   const judgeRequestGeneration = judgeGeneration
+  const current = () => request === previewRequest && revision === previewRevision
+    && generation === modelGeneration && judgeRequestGeneration === judgeGeneration
   try {
     const data = await api.preview(config)
-    if (generation !== modelGeneration || judgeRequestGeneration !== judgeGeneration) return
+    if (!current()) return
     pending.value = config; preview.value = data
   }
-  catch (e) { error.value = errorMessage(e) }
-  finally { busy.value = false }
+  catch (e) { if (current()) error.value = errorMessage(e) }
+  finally { if (request === previewRequest) busy.value = false }
 }
 async function start() {
   if (!pending.value || !confirmed.value || starting.value) return
@@ -164,6 +204,8 @@ async function start() {
   catch (e) { error.value = errorMessage(e) }
   finally { starting.value = false }
 }
+onMounted(async () => { try { effortLevels.value = await api.effortLevels() } catch { /* 档位参考加载失败不影响测试 */ } })
+
 </script>
 
 <template>
@@ -195,6 +237,11 @@ async function start() {
                 <div class="selection-actions"><button class="text-button" :disabled="!filteredModels.length" @click="selectedModels = [...new Set([...selectedModels, ...filteredModels.map(m => m.id)])]">选择搜索结果</button><span>·</span><button class="text-button muted" :disabled="!selectedModels.length" @click="selectedModels = []">清空选择</button></div>
                 <div class="model-options"><label v-for="model in filteredModels" :key="model.id" class="model-option" :class="{ selected: selectedModels.includes(model.id) }"><input v-model="selectedModels" type="checkbox" :value="model.id" /><span class="mono">{{ model.id }}</span><Check v-if="selectedModels.includes(model.id)" :size="15" class="selected-check" /></label></div>
                 <p v-if="!filteredModels.length" class="empty-line">{{ models.length ? '没有匹配的模型，试试其他关键词。' : '服务未返回可用模型，请检查密钥权限与协议。' }}</p>
+                <div v-if="selectedModels.length" class="effort-picker">
+                  <p class="small muted">推理档位（可选）— 不同模型支持的等级不同，默认不传该参数</p>
+                  <EffortSelect v-for="model in selectedModels" :key="model" v-model="reasoningEfforts[model]"
+                    :model="model" :protocol="activeProtocol" :levels="effortLevels" />
+                </div>
               </div>
             </template>
           </div>
@@ -216,6 +263,7 @@ async function start() {
           <summary class="step-heading"><span class="step-number">03</span><div><h2>高级运行参数</h2><p>重复 {{ repeats }} 次 · 并发 {{ concurrency }} · 裁判{{ judgeEnabled ? '开启（额外费用）' : '关闭' }}</p></div><ChevronDown class="muted push-right" :size="18" /></summary>
           <div class="section-body">
             <div class="parameters-grid"><div><label for="repeats">每题重复</label><select id="repeats" v-model.number="repeats"><option :value="1">1 次 · 快速检查</option><option :value="2">2 次 · 观察波动</option><option :value="3">3 次 · 稳定性对照</option></select></div><div><label for="concurrency">并发请求</label><select id="concurrency" v-model.number="concurrency"><option :value="1">1 · 串行</option><option :value="2">2 · 标准</option><option :value="3">3 · 并行</option></select></div><div><label for="max-output">单次最大输出 token</label><input id="max-output" v-model.number="maxOutput" type="number" min="128" max="8192" step="1" required /><p class="field-hint">128–8,192；较小上限可能截断回答。</p></div><div><label for="context-size">长上下文测试规模</label><select id="context-size" v-model.number="contextSize"><option :value="4096">4,096 tokens</option><option :value="8192">8,192 tokens</option></select><p class="field-hint">不是服务商模型的上下文窗口声明。</p></div></div>
+            <div v-if="caseIds.includes('svg.pelican')" class="parameters-grid watermark-grid"><div><label for="watermark-mode">鹈鹕校验码水印</label><select id="watermark-mode" v-model="watermarkMode"><option value="random">每次随机生成</option><option value="custom">自定义校验码</option></select></div><div v-if="watermarkMode === 'custom'"><label for="watermark-value">自定义校验码</label><input id="watermark-value" v-model="watermarkValue" maxlength="16" placeholder="3–16 位字母或数字" aria-label="自定义校验码" /></div><p class="field-hint">要求模型在画面右下角显示校验码。报告只检查静态文字，实际显示位置和动态绘制效果请看预览。</p></div>
             <div class="judge-section"><label class="switch-label" for="judge-enabled"><span><strong><Sparkles :size="16" />启用模型裁判</strong><span class="field-hint">可选 · 默认关闭，结果仅作辅助意见。</span></span><input id="judge-enabled" v-model="judgeEnabled" type="checkbox" role="switch" class="switch" /></label><div v-if="judgeEnabled" class="judge-fields"><div class="alert warning"><Wallet :size="17" /><span>裁判会产生额外模型调用与费用，并接收待评审的回答。你可以使用独立密钥；不会自动获取其他密钥的模型。</span></div><label for="judge-profile">裁判使用的密钥</label><div class="input-action"><select id="judge-profile" v-model="judgeProfile"><option value="">选择一把密钥</option><option v-for="profile in profiles" :key="profile.id" :value="profile.id">{{ profile.name }} · {{ profile.protocol }}</option></select><button class="button" :disabled="!judgeProfile || judgeLoading" @click="fetchModels(true)"><LoaderCircle v-if="judgeLoading" :size="15" class="spin" />{{ judgeLoading ? '获取中' : judgeLoaded ? '重新获取裁判模型' : '获取裁判模型' }}</button></div><p v-if="judgeFetchedAt" class="small muted model-fetched">上次获取：{{ dateTime(judgeFetchedAt) }}</p><label for="judge-model">裁判模型</label><select id="judge-model" v-model="judgeModel" :disabled="!judgeModels.length"><option value="">{{ judgeLoaded && !judgeModels.length ? '未返回可用裁判模型' : '请获取并选择裁判模型' }}</option><option v-for="model in judgeModels" :key="model.id" :value="model.id">{{ model.id }}</option></select><div v-if="judgeError" class="alert error" role="alert">{{ judgeError }}</div></div></div>
           </div>
         </details>
@@ -228,8 +276,9 @@ async function start() {
     <p class="page-footnote"><ShieldCheck :size="14" />指纹相似度不是真假概率，未知模型拒绝强行判断。编程测试只评估回答，不执行生成代码。</p>
     <ModalDialog v-if="preview && pending" title="确认这次模型检测" :busy="starting" wide @close="preview = null; pending = null; error = ''">
       <p class="muted modal-intro">以下规模来自本地服务预览。确认后将真实调用所选 API。</p>
-      <div class="preview-metrics"><div><span>预计请求</span><strong>{{ number(preview.requests) }}</strong></div><div><span>预估输入 tokens</span><strong>{{ number(preview.estimated_input_tokens) }}</strong></div><div><span>最大输出 tokens</span><strong>{{ number(preview.max_output_tokens) }}</strong></div></div>
-      <dl class="confirmation-list"><div><dt>测试密钥</dt><dd>{{ profileName(pending.profile_id) }}</dd></div><div><dt>参与模型</dt><dd class="model-chip-list"><span v-for="model in pending.models" :key="model" class="badge neutral mono">{{ model }}</span></dd></div><div><dt>测试规模</dt><dd>{{ pending.case_ids.length }} 项 × {{ pending.repeats }} 次；并发 {{ pending.concurrency }}</dd></div><div><dt>裁判</dt><dd>{{ pending.judge ? `${profileName(pending.judge.profile_id)} / ${pending.judge.model}（额外花费）` : '关闭，不产生裁判调用' }}</dd></div></dl>
+      <div class="preview-metrics"><div><span>最多请求尝试</span><strong>{{ number(preview.worst_requests ?? preview.requests) }}</strong></div><div><span>预估输入 tokens</span><strong>{{ number(preview.estimated_input_tokens) }}</strong></div><div title="按基础请求估算；不含失败重发、指纹补采与分词器重试的输出"><span>输出合计上限（按基础请求）</span><strong>{{ number(preview.max_output_tokens) }}</strong></div></div>
+      <dl class="confirmation-list"><div><dt>测试密钥</dt><dd>{{ profileName(pending.profile_id) }}</dd></div><div><dt>参与模型</dt><dd class="model-chip-list"><span v-for="model in pending.models" :key="model" class="badge neutral mono">{{ model }}</span></dd></div><div><dt>测试规模</dt><dd>{{ pending.case_ids.length }} 项 × {{ pending.repeats }} 次；并发 {{ pending.concurrency }}</dd></div><div><dt>裁判</dt><dd>{{ pending.judge ? `${profileName(pending.judge.profile_id)} / ${pending.judge.model}（额外花费）` : '关闭，不产生裁判调用' }}</dd></div><div><dt>推理档位</dt><dd><div v-for="model in pending.models" :key="model"><span class="mono">{{ model }}</span>：{{ pending.reasoning_effort?.[model] || '默认（不指定）' }}</div></dd></div>
+<div v-if="pending.watermark"><dt>鹈鹕校验码</dt><dd>{{ pending.watermark.mode === 'custom' ? pending.watermark.value : '每次随机生成（开始后记录）' }}</dd></div></dl>
       <div v-if="preview.warnings.length" class="alert warning"><Info :size="18" /><ul><li v-for="warning in preview.warnings" :key="warning">{{ warning }}</li></ul></div>
       <label class="consent"><input v-model="confirmed" type="checkbox" :disabled="starting" /><span>我已了解调用规模及可能产生的费用，同意将测试内容{{ pending.judge ? '及裁判所需回答' : '' }}发送至对应模型服务。</span></label>
       <div v-if="error" class="alert error" role="alert">{{ error }}</div>

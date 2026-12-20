@@ -44,6 +44,9 @@ class MockGateway:
         prompt = flatten(messages)
         calls = []
         case = self.prompts.get(prompt)
+        if case is None and "在画面右下角以可见文字显示校验码：" in prompt:
+            original, _, _ = prompt.rpartition("\n\n在画面右下角以可见文字显示校验码：")
+            case = self.prompts.get(original)
         if prompt.startswith("请评审所附绘图"):
             text = json.dumps({"score": 75, "reason": "模拟裁判：约束 35/50、可辨识性 25/30、布局 15/20，仅验证流程"}, ensure_ascii=False)
         elif messages[-1]["role"] == "tool":
@@ -53,7 +56,12 @@ class MockGateway:
             calls = [{"id": "mock-call-1", "name": "calculate_total", "arguments": arguments}]
             text = ""
         elif case and case["scorer"] == "html_anim":
-            text = '```html\n<!DOCTYPE html><html><body><svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><circle cx="100" cy="150" r="30" fill="none" stroke="#11685f"><animateTransform attributeName="transform" type="rotate" from="0 100 150" to="360 100 150" dur="1s" repeatCount="indefinite"/></circle><text x="10" y="30">SIMULATION</text></svg></body></html>\n```'
+            import re as _re
+            _wm = _re.search(r"校验码：([A-Za-z0-9]{3,16})", prompt)
+            _html = '```html\n<!DOCTYPE html><html><body><svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><circle cx="100" cy="150" r="30" fill="none" stroke="#11685f"><animateTransform attributeName="transform" type="rotate" from="0 100 150" to="360 100 150" dur="1s" repeatCount="indefinite"/></circle><text x="10" y="30">SIMULATION</text></svg></body></html>\n```'
+            if _wm:
+                _html = _html.replace("</body>", f'<p style="position:fixed;right:8px;bottom:8px">校验码 {_wm.group(1)}</p></body>')
+            text = _html
         elif case and case["scorer"] == "svg_art":
             text = '模拟回答\n```svg\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"><defs><linearGradient id="sky"><stop offset="0" stop-color="#bde"/><stop offset="1" stop-color="#fff"/></linearGradient></defs><rect width="800" height="500" fill="url(#sky)"/><text x="40" y="60" font-size="28">21！SIMULATION</text></svg>\n```\n答案是 21：先取 9 颗圆形、12 颗五角星。'
         elif case and case["scorer"] == "svg":

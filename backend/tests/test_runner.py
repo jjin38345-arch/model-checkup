@@ -56,6 +56,75 @@ async def test_run_completion_and_attempts(environment):
     assert gateway.calls == 1
 
 
+async def test_rerun_creates_new_run_and_executes_every_original_combination(environment):
+    import copy
+
+    storage, vault, session, config = environment
+    config.models = ["mock-a", "mock-b"]
+    config.repeats = 2
+    gateway = Gateway()
+    runner = Runner(storage, vault, gateway, Engine())
+    source_id = runner.create(config, session)
+    await runner.tasks[source_id]
+    source_before = copy.deepcopy(storage.run(source_id))
+
+    preview = runner.rerun_preview(source_id, session)
+    new_id = runner.rerun(source_id, session, preview["revision"])
+    new_run = storage.run(new_id)
+    assert new_id != source_id
+    assert new_run["rerun_of"] == source_id
+    assert new_run["total"] == 4
+    assert new_run["config"]["models"] == ["mock-a", "mock-b"]
+    assert new_run["config"]["repeats"] == 2
+    assert storage.run(source_id) == source_before
+
+    await runner.tasks[new_id]
+    assert storage.run(new_id)["status"] == "completed"
+    assert len(storage.run(new_id)["results"]) == 4
+    assert gateway.calls == 8
+    assert storage.run(source_id) == source_before
+
+
+async def test_rerun_rejects_active_run(environment):
+    storage, vault, session, config = environment
+    runner = Runner(storage, vault, Gateway(slow=True), Engine())
+    source_id = runner.create(config, session)
+    with pytest.raises(ValueError, match="仍在进行"):
+        runner.rerun(source_id, session, "0" * 64)
+    assert len(storage.runs()) == 1
+    await runner.cancel(source_id)
+
+
+async def test_rerun_preview_revalidates_current_config_and_requires_confirmation(environment):
+    storage, vault, session, config = environment
+    config.models = ["mock-a", "mock-b"]
+    config.repeats = 2
+    gateway = Gateway()
+    runner = Runner(storage, vault, gateway, Engine())
+    source_id = runner.create(config, session)
+    await runner.tasks[source_id]
+    source_before = storage.run(source_id)
+
+    preview = runner.rerun_preview(source_id, session)
+    assert preview["total"] == 4
+    assert preview["preview"]["requests"] == 4
+    assert preview["preview"]["worst_requests"] == 8
+    assert preview["profile_name"] == "fixture"
+    assert preview["revision"] and len(preview["revision"]) == 64
+    with pytest.raises(ValueError, match="预估已过期"):
+        runner.rerun(source_id, session, "0" * 64)
+    with pytest.raises(ValueError, match="先查看预估并确认"):
+        runner.rerun(source_id, session, None)
+    assert len(storage.runs()) == 1
+    assert storage.run(source_id) == source_before
+
+    new_id = runner.rerun(source_id, session, preview["revision"])
+    await runner.tasks[new_id]
+    assert storage.run(new_id)["rerun_of"] == source_id
+    assert storage.run(source_id) == source_before
+    assert gateway.calls == 8
+
+
 async def test_cancel_does_not_replay(environment):
     storage, vault, session, config = environment
     gateway = Gateway(slow=True)
@@ -75,6 +144,7 @@ def test_preview_caps_total_requests(environment):
     storage, vault, session, config = environment
     runner = Runner(storage, vault, Gateway(), Engine())
     assert runner.preview(config)["requests"] == 1
+    assert runner.preview(config)["worst_requests"] == 2
     config.models = [f"mock-{i}" for i in range(8)]
     config.case_ids = [f"case-{i}" for i in range(40)]
     config.repeats = 3

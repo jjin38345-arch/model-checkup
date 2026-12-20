@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import copy
+import hashlib
 import json
 import re
 import secrets
@@ -14,11 +15,37 @@ from .catalog import execute_tool, get_case, load_catalog
 from .scoring import render_svg_png, score_case
 from .storage import utcnow
 from .gateway import Gateway, GatewayError
+from .effort import EFFORT_LEVELS, MESSAGES_EFFORTS
 
 
 class JudgeConfig(BaseModel):
     profile_id: str = Field(min_length=1, max_length=100)
     model: str = Field(min_length=1, max_length=200)
+
+
+WATERMARK_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+WATERMARK_LENGTH = 6
+
+
+def new_watermark_code() -> str:
+    """6 位随机校验码：字母+数字，去掉易混的 0/O/1/I。"""
+    return "".join(secrets.choice(WATERMARK_ALPHABET) for _ in range(WATERMARK_LENGTH))
+
+
+class WatermarkConfig(BaseModel):
+    mode: Literal["random", "custom"] = "random"
+    value: str = Field(default="", max_length=16, validate_default=True)
+
+    @field_validator("value")
+    @classmethod
+    def check_value(cls, value, info):
+        mode = info.data.get("mode")
+        if mode == "custom" and not re.fullmatch(r"[A-Za-z0-9]{3,16}", value or ""):
+            raise ValueError("自定义校验码需为 3–16 位字母或数字")
+        return value
+
+    def resolve(self) -> str:
+        return self.value if self.mode == "custom" else new_watermark_code()
 
 
 class RunConfig(BaseModel):
@@ -30,6 +57,24 @@ class RunConfig(BaseModel):
     concurrency: int = Field(default=1, ge=1, le=3)
     context_size: Literal[4096, 8192] = 4096
     judge: JudgeConfig | None = None
+    watermark: WatermarkConfig = Field(default_factory=WatermarkConfig)
+    watermark_code: str | None = None
+    reasoning_effort: dict[str, str] | None = None
+
+    @field_validator("reasoning_effort")
+    @classmethod
+    def check_efforts(cls, value, info):
+        if value is None:
+            return None
+        if not isinstance(value, dict) or len(value) > 8:
+            raise ValueError("推理档位配置不正确")
+        models = info.data.get("models") or []
+        for model, level in value.items():
+            if model not in models:
+                raise ValueError("推理档位只能用于本次已选的模型")
+            if not isinstance(level, str) or level not in EFFORT_LEVELS:
+                raise ValueError(f"不支持的推理档位：{level}")
+        return value
 
     @field_validator("models", "case_ids")
     @classmethod
@@ -39,6 +84,14 @@ class RunConfig(BaseModel):
         if len(values) != len(set(values)):
             raise ValueError("不能重复选择模型或题目")
         return values
+
+    def check_protocol(self, protocol, models):
+        if protocol == "messages":
+            for model in models:
+                level = (self.reasoning_effort or {}).get(model)
+                if level and level not in MESSAGES_EFFORTS:
+                    raise ValueError(f"Messages 协议不支持 {model} 的推理档位 {level}。"
+                                     "请切回原协议后重试，或新建测试并选择兼容档位。")
 
 
 def redact(value, secrets_to_hide):
@@ -72,27 +125,46 @@ class Runner:
         cap = min(config.max_output_tokens, case.get("max_output_tokens", config.max_output_tokens))
         return max(cap, case.get("min_output_tokens", 0))
 
-    def preview(self, config: RunConfig):
+    def _prepare(self, config: RunConfig):
         try:
             cases = [self.get_case(cid, config.context_size) for cid in config.case_ids]
         except KeyError:
             raise ValueError("所选题目不存在") from None
+        profile = self.storage.profile(config.profile_id)
+        if profile and any(case.get("scorer") != "effort_probe" for case in cases):
+            config.check_protocol(profile["protocol"], config.models)
+        return profile, cases
+
+    def preview(self, config: RunConfig):
+        _, cases = self._prepare(config)
+        return self._estimate(config, cases)
+
+    def _estimate(self, config, cases):
         multiplier = len(config.models) * config.repeats
-        fingerprint_requests = self.engine.requests_per_case() if any(c["module"] == "fingerprint" for c in cases) else 0
-        per_round = sum(fingerprint_requests if c["module"] == "fingerprint" else 3 if c.get("tools") else 1 for c in cases)
+        has_fingerprint = any(c["module"] == "fingerprint" for c in cases)
+        base_method = getattr(self.engine, "base_requests_per_case", None)
+        fingerprint_base = (base_method() if callable(base_method) else self.engine.requests_per_case()) if has_fingerprint else 0
+        fingerprint_worst = self.engine.requests_per_case() if has_fingerprint else 0
+        # requests 保留接口兼容的原义：一次调用不重试时的基础请求数。
+        # worst_requests 单独给出含指纹补采、工具链和网络重试的最坏上限。
+        per_round = sum(fingerprint_base if c["module"] == "fingerprint" else 3 if c.get("tools") else 1 for c in cases)
         judge_requests = sum(1 for c in cases if c["module"] == "svg" and c.get("manual") and c.get("scorer") != "html_anim") if config.judge else 0
         requests = multiplier * (per_round + judge_requests)
-        if requests > 240:
+        worst_requests = multiplier * (sum(
+            fingerprint_worst if c["module"] == "fingerprint" else 6 if c.get("tools") else 2 for c in cases
+        ) + (sum(2 for c in cases if c["module"] == "svg" and c.get("manual") and c.get("scorer") != "html_anim") if config.judge else 0))
+        if worst_requests > 240:
             raise ValueError("单轮最多 240 次预计请求，请减少模型、题目或重复次数")
-        warnings = ["所选密钥会向其配置的模型服务发起请求并产生费用；停止请求不保证停止上游计费。", "没有可靠价格表，不估造美元金额；输出上限不包括接口未披露的额外开销。", "请求规模不含网络重试：未收到输出的瞬时失败最多重试一次，失败请求仍可能计费，所有尝试都会记录。"]
+        warnings = ["所选密钥会向其配置的模型服务发起请求并产生费用；停止请求不保证停止上游计费。", "没有可靠价格表，不估造美元金额；输出上限不包括接口未披露的额外开销。", "请求规模为逻辑请求数；普通请求和裁判瞬时失败时最多自动重发一次（工具流程最多 3 次逻辑请求、每次最多重发一次），失败请求仍可能计费，所有尝试都会记录。指纹挑战不自动重发。"]
         if config.judge:
             warnings.append("已启用额外模型裁判：作品与题面会发送给所选裁判，裁判消耗单独记录。")
         if any(c["module"] == "fingerprint" for c in cases):
             mode = self.engine.mode()
-            warnings.append("指纹包括三条长整数挑战；过低的输出上限可能导致样本不足，无法归因。" if mode["engine"] != "both"
-                            else "指纹同时运行 Dubias 和 ModelTrace，共六条长整数挑战，请求和费用是单个引擎的两倍。")
+            warnings.append("指纹包含长整数挑战；过低的输出上限可能导致有效样本不足，无法归因。" if mode["engine"] != "both"
+                            else "指纹同时运行 Dubias 和 ModelTrace，两组挑战分别评分；各自最多 6 次实际请求。")
+            warnings.append("每个指纹引擎先请求 3 条挑战；有效样本少于 3 条时才逐条补采，最多 6 次实际请求。低置信度不会触发补采，双引擎最多 12 次请求。实际用量见请求记录。")
             if mode["tokenizer_probe"]:
-                warnings.append("已开启分词器探测：每个模型每轮另发若干条很短的请求（通常约 12 条，按最多 22 条估算），结果只作参考。")
+                warnings.append("已开启分词器探测：通常约 12 次逻辑请求；按最多 22 次探测、每次至多一次重发，预估最多 44 次实际请求。结果只作参考。")
         slow = [c for c in cases if c.get("timeout_seconds")]
         if slow:
             warnings.append("、".join(f"{c['title']}最长等 {c['timeout_seconds'] // 60} 分钟" for c in slow)
@@ -101,18 +173,19 @@ class Runner:
             warnings.append("长上下文长度是估算，不同分词器的实际 token 数量不同。")
         return {
             "requests": requests,
+            "worst_requests": worst_requests,
             "max_output_tokens": requests * config.max_output_tokens + multiplier * sum(max(0, self.output_cap(c, config) - config.max_output_tokens) for c in cases),
             "estimated_input_tokens": multiplier * sum(c.get("estimated_input_tokens", 0) for c in cases),
             "warnings": warnings,
         }
 
-    def create(self, config: RunConfig, session):
-        self.preview(config)
-        if sum(not task.done() for task in self.tasks.values()) >= 3:
-            raise ValueError("已有三个任务正在运行或排队，请先等待或取消")
-        profile = self.storage.profile(config.profile_id)
+    def create(self, config: RunConfig, session, source_run_id: str | None = None, schedule_id: str | None = None):
+        profile, cases = self._prepare(config)
         if not profile:
             raise ValueError("密钥配置不存在")
+        self._estimate(config, cases)
+        if sum(not task.done() for task in self.tasks.values()) >= 3:
+            raise ValueError("已有三个任务正在运行或排队，请先等待或取消")
         key = self.vault.decrypt_profile(session, config.profile_id)
         judge_profile, judge_key = None, None
         if config.judge:
@@ -122,6 +195,7 @@ class Runner:
             judge_key = self.vault.decrypt_profile(session, config.judge.profile_id)
         snapshot = self.engine.snapshot()
         run_id = secrets.token_hex(12)
+        config.watermark_code = config.watermark.resolve() if any(c.get("watermark") for c in cases) else None
         document = {
             "id": run_id, "status": "queued", "created_at": utcnow(),
             "models": config.models, "total": len(config.models) * len(config.case_ids) * config.repeats,
@@ -131,6 +205,10 @@ class Runner:
             "fingerprint_version": snapshot.get("id", snapshot.get("version", "unknown")),
             "fingerprint_engine": snapshot.get("engine", "modeltrace"), "results": [],
         }
+        if source_run_id:
+            document["rerun_of"] = source_run_id
+        if schedule_id:
+            document["schedule_id"] = schedule_id
         self.storage.save_run(document)
         self.owners[run_id] = session.token_hash
         task = asyncio.create_task(self._run(document, config, profile, key, judge_profile, judge_key, snapshot))
@@ -146,6 +224,59 @@ class Runner:
         return [(model, cid, repeat) for model in config["models"] for cid in config["case_ids"]
                 for repeat in range(1, config.get("repeats", 1) + 1) if (model, cid, repeat) not in done]
 
+    def _rerun_source(self, run_id):
+        run = self.storage.run(run_id)
+        if not run:
+            raise ValueError("测试记录不存在")
+        if run_id in self.tasks or run["status"] in {"queued", "running"}:
+            raise ValueError("该测试仍在进行，请等待结束后再整份重测")
+        try:
+            config = RunConfig.model_validate(run.get("config"))
+        except (TypeError, ValueError):
+            raise ValueError("原测试配置已不兼容或不完整，无法整份重测；请新建测试") from None
+        config.watermark_code = None
+        return run, config
+
+    def rerun_config(self, run_id):
+        return self._rerun_source(run_id)[1]
+
+    def rerun_preview(self, run_id, session):
+        """返回整份重测的当前配置与成本上限，不包含密钥。"""
+        run, config = self._rerun_source(run_id)
+        profile, cases = self._prepare(config)
+        if not profile:
+            raise ValueError("原测试使用的密钥配置已删除，请新建测试")
+        self.vault.decrypt_profile(session, config.profile_id)
+        if config.judge:
+            judge = self.storage.profile(config.judge.profile_id)
+            if not judge:
+                raise ValueError("原测试使用的裁判密钥配置已删除，请新建测试")
+            self.vault.decrypt_profile(session, config.judge.profile_id)
+        preview = self._estimate(config, cases)
+        fingerprint = self.engine.snapshot() if any(c.get("module") == "fingerprint" for c in cases) else {}
+        material = {"config": config.model_dump(mode="json"), "cases": cases, "preview": preview,
+                    "profile": {k: profile.get(k) for k in ("id", "name", "protocol", "base_url", "nonce")},
+                    "judge": ({k: self.storage.profile(config.judge.profile_id).get(k) for k in ("id", "protocol", "base_url", "nonce")} if config.judge else None),
+                    "pack_version": self.catalog().get("version"),
+                    "fingerprint_version": fingerprint.get("id", fingerprint.get("version")),
+                    "fingerprint_engine": fingerprint.get("engine"), "tokenizer_probe": fingerprint.get("tokenizer_probe")}
+        revision = hashlib.sha256(json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        return {"config": config.model_dump(mode="json"), "preview": preview, "profile_name": profile["name"],
+                "protocol": profile["protocol"], "endpoint": profile["base_url"],
+                "pack_version": material["pack_version"], "fingerprint_version": material["fingerprint_version"],
+                "revision": revision, "source_run_id": run_id, "models": list(config.models),
+                "case_count": len(config.case_ids), "repeats": config.repeats, "total": len(config.models) * len(config.case_ids) * config.repeats}
+
+    def rerun(self, run_id, session, expected_revision):
+        """按原运行配置创建独立的新运行，保留原记录及其结果。"""
+        if not isinstance(expected_revision, str):
+            raise ValueError("整份重测需要先查看预估并确认；已停止启动")
+        current = self.rerun_preview(run_id, session)
+        if not secrets.compare_digest(expected_revision, current["revision"]):
+            raise ValueError("整份重测预估已过期，已停止启动；请重新检查费用后再确认")
+        run, config = self._rerun_source(run_id)
+        return self.create(config, session, source_run_id=run_id)
+
     def retry(self, run_id, session):
         run = self.storage.run(run_id)
         if not run:
@@ -154,10 +285,12 @@ class Runner:
             raise ValueError("该测试仍在进行，请等待结束后再重试")
         if sum(not task.done() for task in self.tasks.values()) >= 3:
             raise ValueError("已有三个任务正在运行或排队，请先等待或取消")
-        config = RunConfig(**run["config"])
         jobs = self.retry_jobs(run)
         if not jobs:
             raise ValueError("没有需要重试的项目：所有项目都已返回结果")
+        # 旧版可能保存过漏填的自定义码；仅在实际需要生成新码时校验该设置。
+        # 执行配置用副本，原配置及成功结果保持不变。
+        config = RunConfig(**(run["config"] | {"watermark": {}}))
         profile = self.storage.profile(config.profile_id)
         if not profile:
             raise ValueError("原测试使用的密钥配置已删除，无法重试；请新建测试")
@@ -168,16 +301,27 @@ class Runner:
             if not judge_profile:
                 raise ValueError("原测试使用的裁判密钥已删除，无法重试；请新建测试")
             judge_key = self.vault.decrypt_profile(session, config.judge.profile_id)
-        modules = {}
-        for cid in {cid for _, cid, _ in jobs}:
+        # 已完成的题目可能已随题包删除。只读取本次真正要重发的组合。
+        pending = {}
+        for cid in dict.fromkeys(cid for _, cid, _ in jobs):
             try:
-                modules[cid] = self.get_case(cid, config.context_size)["module"]
+                pending[cid] = self.get_case(cid, config.context_size)
             except KeyError:
                 raise ValueError(f"题目 {cid} 已不存在（可能删除了自定义题包），无法重试") from None
+        config.check_protocol(profile["protocol"], (model for model, cid, _ in jobs
+                                                    if pending[cid].get("scorer") != "effort_probe"))
         snapshot = self.engine.snapshot()
         current_version = snapshot.get("id", snapshot.get("version", "unknown"))
-        if "fingerprint" in modules.values() and current_version != run.get("fingerprint_version"):
+        if any(c["module"] == "fingerprint" for c in pending.values()) and current_version != run.get("fingerprint_version"):
             raise ValueError(f"本记录使用的指纹引擎或指纹库（{str(run.get('fingerprint_version'))[:15]}）与当前设置（{str(current_version)[:15]}）不同；请先在「指纹库」页切回原来的引擎和版本再重试，以免同一份报告混用")
+        # 旧报告仅在实际补测带校验码的作品时才补码，不给已完成的作品追填。
+        if not config.watermark_code and any(c.get("watermark") for c in pending.values()):
+            try:
+                config.watermark = WatermarkConfig.model_validate(run["config"].get("watermark", {}))
+            except ValueError:
+                raise ValueError("旧记录的自定义校验码缺失或无效，无法恢复原码；请新建测试并填写校验码。") from None
+            config.watermark_code = config.watermark.resolve()
+            run["config"]["watermark_code"] = config.watermark_code
         run.setdefault("retry_history", []).append({"at": utcnow(), "items": len(jobs), "endpoint": profile["base_url"], "protocol": profile["protocol"]})
         run["endpoint"], run["protocol"] = profile["base_url"], profile["protocol"]
         run["status"] = "queued"
@@ -326,19 +470,33 @@ class Runner:
             return {"error": "分词器探测未完成；指纹排名不受影响", "verdict": None, "requests": 0, "steps": [], "classes": []}
 
     async def _request(self, attempts, label, gateway=None, **kwargs):
-        for attempt in range(2):
+        allow_retry = kwargs.pop("allow_retry", True)
+        max_attempts = 2 if allow_retry else 1
+        for attempt in range(max_attempts):
             started = time.perf_counter()
             try:
                 response = await (gateway or self.gateway).generate(**kwargs)
                 attempts.append({"stage": label, "attempt": attempt + 1, "status": "completed", "metrics": response["metrics"]})
                 return response
             except GatewayError as error:
-                attempts.append({"stage": label, "attempt": attempt + 1, "status": "error", "kind": error.kind, "reason": str(error), "metrics": getattr(error, "metrics", {}) or {"total_ms": (time.perf_counter() - started) * 1000}})
+                attempts.append({"stage": label, "attempt": attempt + 1, "status": "error", "kind": error.kind, "reason": redact(str(error), [kwargs.get("key")]), "metrics": getattr(error, "metrics", {}) or {"total_ms": (time.perf_counter() - started) * 1000}})
                 # 已经等满了很长时限的超时不再自动重发，避免再等几十分钟、再计一次费
-                if attempt == 0 and error.retryable and not error.partial and not (error.kind == "timeout" and kwargs.get("timeout")):
+                if attempt + 1 < max_attempts and error.retryable and not error.partial and not (error.kind == "timeout" and kwargs.get("timeout")):
                     await asyncio.sleep(0.5)
                     continue
                 raise
+
+    async def _classify_fingerprint(self, outputs, snapshot):
+        """Run CPU scoring off-loop and wait for its worker before propagating cancellation."""
+        inference = asyncio.create_task(asyncio.to_thread(self.engine.classify, outputs, snapshot))
+        try:
+            return await asyncio.shield(inference)
+        except asyncio.CancelledError:
+            try:
+                await asyncio.shield(inference)
+            except BaseException:
+                pass
+            raise
 
     async def _case(self, model, case, config, profile, key, judge_profile, judge_key, snapshot):
         result = {"id": secrets.token_hex(12), "model": model, "case_id": case["id"], "title": case["title"], "module": case["module"], "status": "error", "score": None, "max_score": 100, "answer": "", "reason": "", "metrics": {}, "attempts": [], "reviews": []}
@@ -346,32 +504,86 @@ class Runner:
         result["case_snapshot"] = {k: case[k] for k in ("messages", "expected", "scorer", "pack_version", "source", "license", "asset_sha256", "token_estimation", "edited", "edited_at") if k in case}
         result["output_limit"] = cap
         base = {"gateway": self.gateway or Gateway(profile["base_url"]), "key": key, "model": model, "protocol": profile["protocol"], "max_tokens": cap}
+        effort = (config.reasoning_effort or {}).get(model)
+        if effort and case.get("scorer") != "effort_probe":
+            base["reasoning_effort"] = effort
         if case.get("timeout_seconds"):
             # 作品类题目生成很慢：放宽单次请求的等待时间（指纹、裁判等其他请求仍用默认值）
             base["timeout"] = case["timeout_seconds"]
             result["timeout_seconds"] = case["timeout_seconds"]
         try:
             if case["module"] == "fingerprint":
-                outputs = []
-                result["fingerprint_challenges"] = self.engine.challenges(snapshot)
-                for challenge in result["fingerprint_challenges"]:
-                    response = await self._request(result["attempts"], challenge["name"], **(base | {"max_tokens": min(config.max_output_tokens, challenge.get("max_tokens", 8192))}), messages=[{"role": "user", "content": challenge["prompt"]}])
-                    outputs.append(response["text"])
-                inference = asyncio.create_task(asyncio.to_thread(self.engine.classify, outputs, snapshot))
-                try:
-                    fingerprint = await asyncio.shield(inference)
-                except asyncio.CancelledError:
-                    await asyncio.gather(inference, return_exceptions=True)
-                    raise
+                output_groups, fingerprint_groups = {}, {}
+                result["fingerprint_challenges"] = []
+                groups_method = getattr(self.engine, "challenge_groups", None)
+                grouped_engines = callable(groups_method)
+                engine_groups = groups_method(snapshot) if grouped_engines else [(snapshot.get("engine", "modeltrace"), snapshot)]
+                for engine_name, engine_snapshot in engine_groups:
+                    outputs = []
+                    initial_method = getattr(self.engine, "initial_challenges", None)
+                    if callable(initial_method):
+                        challenges = initial_method(engine_snapshot)
+                    else:
+                        challenges = self.engine.challenges(engine_snapshot)
+                        # Preserve a legacy combined 3+3 engine contract. Single
+                        # engine pools with six prompts still start with three.
+                        if not (snapshot.get("engine") == "both" and not grouped_engines):
+                            challenges = challenges[:3]
+                    extra_method = getattr(self.engine, "additional_challenges", None)
+                    extras = extra_method(engine_snapshot) if callable(extra_method) and grouped_engines else []
+                    for challenge in challenges:
+                        try:
+                            response = await self._request(result["attempts"], challenge["name"], allow_retry=False, **(base | {"max_tokens": min(config.max_output_tokens, challenge.get("max_tokens", 8192))}), messages=[{"role": "user", "content": challenge["prompt"]}])
+                            outputs.append(response["text"])
+                        except GatewayError:
+                            # A failed/empty sample is missing data, not a reason to discard
+                            # earlier valid samples or the whole fingerprint result.
+                            outputs.append("")
+                        result["fingerprint_challenges"].append({**challenge, "engine": engine_name})
+                    fingerprint = await self._classify_fingerprint(outputs, engine_snapshot)
+                    for challenge in extras:
+                        if fingerprint.get("used_outputs", 0) >= 3:
+                            break
+                        try:
+                            response = await self._request(result["attempts"], challenge["name"], allow_retry=False, **(base | {"max_tokens": min(config.max_output_tokens, challenge.get("max_tokens", 8192))}), messages=[{"role": "user", "content": challenge["prompt"]}])
+                            outputs.append(response["text"])
+                        except GatewayError:
+                            outputs.append("")
+                        result["fingerprint_challenges"].append({**challenge, "engine": engine_name})
+                        fingerprint = await self._classify_fingerprint(outputs, engine_snapshot)
+                    output_groups[engine_name] = outputs
+                    fingerprint_groups[engine_name] = fingerprint
+                if snapshot.get("engine") == "both" and "dubias" in fingerprint_groups and "modeltrace" in fingerprint_groups:
+                    dubias_result, modeltrace_result = fingerprint_groups["dubias"], fingerprint_groups["modeltrace"]
+                    fingerprint = {"engine": "both", "version": snapshot["id"], "dubias": dubias_result, "modeltrace": modeltrace_result,
+                                  "verdict": dubias_result["verdict"], "used_outputs": dubias_result.get("used_outputs", 0) + modeltrace_result.get("used_outputs", 0),
+                                  "reason": f"Dubias：{dubias_result.get('reason', '')}\nModelTrace：{modeltrace_result.get('reason', '')}"}
+                else:
+                    fingerprint = next(iter(fingerprint_groups.values()))
+                outputs = [output for group in output_groups.values() for output in group]
                 if snapshot.get("tokenizer_probe"):
                     fingerprint["tokenizer"] = await self._probe_tokenizer(result["attempts"], base, profile["protocol"], model)
-                result.update(status="observed", reason=fingerprint.get("reason", "行为相似性仅供参考，不是身份认证"), fingerprint=fingerprint, answer="\n\n---\n\n".join(outputs))
+                used = fingerprint.get("used_outputs")
+                if type(used) is not int:
+                    used = sum(len([output for output in group if output]) for group in output_groups.values())
+                result.update(status="observed" if used else "error",
+                              reason=fingerprint.get("reason", "行为相似性仅供参考，不是身份认证") if used else "没有获得有效指纹样本；请检查请求记录中的上游错误后补测。",
+                              fingerprint=fingerprint, answer="\n\n---\n\n".join(output for output in outputs if output))
                 result["metrics"] = self._sum_metrics(result["attempts"])
                 return result
 
             if case.get("scorer") == "effort_probe":
                 return await self._effort_probe(result, case, base, profile["protocol"], model)
             messages = copy.deepcopy(case["messages"])
+            if case.get("watermark") and config.watermark_code:
+                code = config.watermark_code
+                for message in reversed(messages):
+                    if message.get("role") == "user" and isinstance(message.get("content"), str):
+                        message["content"] += f"\n\n在画面右下角以可见文字显示校验码：{code}（请原样显示，不要省略或改写）"
+                        break
+                result["watermark_code"] = code
+                case["watermark_code"] = code
+                result["case_snapshot"]["messages"] = messages
             response = await self._request(result["attempts"], "test", **base, messages=messages, tools=case.get("tools"), json_mode=case.get("json_mode", False))
             tool_trace = []
             for _ in range(2):

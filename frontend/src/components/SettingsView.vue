@@ -224,7 +224,7 @@ onMounted(load)
           <select id="settings-proxy-mode" v-model="proxyMode" :disabled="!!saving"><option value="system">跟随系统代理</option><option value="direct">直连（不经代理）</option><option value="custom">手动指定 HTTP(S) 代理</option></select>
           <template v-if="proxyMode === 'custom'">
             <label for="settings-proxy-url">代理地址</label>
-            <input id="settings-proxy-url" v-model="proxyUrl" type="url" autocomplete="off" spellcheck="false" maxlength="512" :placeholder="runtime.mode === 'docker' ? 'http://host.docker.internal:7897' : 'http://127.0.0.1:7897'" :disabled="!!saving" required />
+            <input id="settings-proxy-url" v-model="proxyUrl" type="url" autocomplete="off" spellcheck="false" maxlength="512" :placeholder="runtime.mode === 'docker' ? 'http://host.docker.internal:7890' : 'http://127.0.0.1:7890'" :disabled="!!saving" required />
           </template>
           <p class="field-hint">仅用于从 GitHub 检查与下载指纹库。{{ runtime.mode === 'docker' ? '访问宿主机代理时使用 host.docker.internal。' : '' }}</p>
           <p v-if="proxyError" class="field-error" role="alert">{{ proxyError }}</p>

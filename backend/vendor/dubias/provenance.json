@@ -1,9 +1,9 @@
 {
   "repository": "https://github.com/Ikaleio/dubias",
-  "code_commit": "dbd87fdc57e20a7f4409e54f24009154968ee680",
-  "code_commit_date": "2026-12-11T19:22:39Z",
+  "code_commit": "103600fbfaab6fc03487810d52a11ab918a3ee0b",
+  "code_commit_date": "2026-12-18T18:53:11Z",
   "license": "MIT (Copyright (c) 2026 xqy2006)",
-  "data_built_at": "2026-12-14T11:57:33.071Z",
+  "data_built_at": "2026-12-18T17:45:14.810Z",
   "detector_schema": "shared-detector-v2",
   "data_schema": "lmfpd-data-v1",
   "files": {
@@ -14,13 +14,28 @@
     },
     "_features.py": {
       "upstream_path": "sdk/python/src/lmfpd/_features.py",
-      "upstream_git_blob_sha1": "f5439ea6d4841e5b0fd28f968126025fc652cccb",
-      "vendored_sha256": "d478f31e9301872a869df7a85c55d1eb0d7349bae4c28f30d110b1f3ebd9d297"
+      "upstream_git_blob_sha1": "a6bc43071cfb0cff4a8267d144c380ca085b1f0f",
+      "vendored_sha256": "99d25cc81ed3662e2a912c11438a93e201154c712d7f00f3bf151b7f9e3aadc2"
     },
     "_ranker.py": {
       "upstream_path": "sdk/python/src/lmfpd/_ranker.py",
-      "upstream_git_blob_sha1": "9a3058ad2b8fc5c1db0bd0c2d950722e2ae8125d",
-      "vendored_sha256": "31066246f4b123ceff0d9db7a6f7ec193eea286407b3313da6b2fa3ce99a9486"
+      "upstream_git_blob_sha1": "5486be9b5fb463b13afd4a2e7572219ba111081e",
+      "vendored_sha256": "225b0cbd4b194ad793715ab97e42e05bd3a83c81bc15f58c89f352456362b920"
+    },
+    "_rerank.py": {
+      "upstream_path": "sdk/python/src/lmfpd/_rerank.py",
+      "upstream_git_blob_sha1": "7173cf52b827127db5fabe2bac063c0ee9555edb",
+      "vendored_sha256": "323cf1df2baa7d93dce42b5959cf4a3f021fdaa587997d770fda9d42f2f27ad1"
+    },
+    "_sequence.py": {
+      "upstream_path": "sdk/python/src/lmfpd/_sequence.py",
+      "upstream_git_blob_sha1": "2f432c48a61e9bcf8fc33dc4041b16d5e24b7f38",
+      "vendored_sha256": "a85745ba360727e5c2bb7718fab447e5711c24c976ac689cc4355d08bfd3122d"
+    },
+    "_context.py": {
+      "upstream_path": "sdk/python/src/lmfpd/_context.py",
+      "upstream_git_blob_sha1": "7c574e995e4673aa1f878140571aa8d73486969a",
+      "vendored_sha256": "58ddeb2a43fcba051d74579a9fee0f7e18f161aa551aa74e5306dd209b4dcf21"
     },
     "_codec.py": {
       "upstream_path": "sdk/python/src/lmfpd/_codec.py",
@@ -29,8 +44,8 @@
     },
     "_analysis.py": {
       "upstream_path": "sdk/python/src/lmfpd/_analysis.py",
-      "upstream_git_blob_sha1": "47f50ace6c7c62fda9edfbe120e14db3365a9196",
-      "vendored_sha256": "30245d5f65c450c6bd8c052336e25c6c192a06f3f391add1880451d699ab5771"
+      "upstream_git_blob_sha1": "fdaec73d8b1a3a64379f7143690388ef3fdf90b8",
+      "vendored_sha256": "92bb24e978a21e8ada2f1eea4ddd83bb02af579ddab58fdebcf0755119e33dc4"
     },
     "_challenge.py": {
       "upstream_path": "sdk/python/src/lmfpd/_challenge.py",
@@ -50,8 +65,8 @@
     },
     "data/shared_detector.bin": {
       "upstream_path": "data/shared_detector.bin",
-      "upstream_git_blob_sha1": "906d817913d325daa6c9f04b9a1459ed3ebd9287",
-      "vendored_sha256": "37c2117e6c96658a23affeb43fffe65504aef3ee50e29fc33c998e99c2e1fda7"
+      "upstream_git_blob_sha1": "d3c546f4794ad544a0544235ef71f8e960fad048",
+      "vendored_sha256": "fcb574e118f6ed1a5d60594284125d9fa9c69ff1dc286b7b94fd7bf162646fd2"
     },
     "data/tokenizer_bank.json": {
       "upstream_path": "data/tokenizer_bank.json",
@@ -59,8 +74,8 @@
       "vendored_sha256": "6dbf15a693deabfc36c4dfab9da64e9cdeee518f54eecf9cc69567ff5af26723"
     },
     "data/bundle.json": {
-      "upstream": "npm lmfpd-data@0.0.1797250107772 bundle.json (same build as data/unified_bank.json built_at 2026-12-14T11:57:33.071Z)",
-      "vendored_sha256": "d44faef5fed0521c775a231b23e9c058a7b54b9e2adf51ae3c82c7b5c15fc02e"
+      "upstream": "npm lmfpd-data@0.0.1797620023779 bundle.json (same build as data/unified_bank.json built_at 2026-12-18T17:45:14.810Z)",
+      "vendored_sha256": "80817d1ef617d289a254adc0d12939c9b1d7ab322c6e1a3f0449b66a4f0d718a"
     },
     "tokenizer.py": {
       "ported_from": [
@@ -73,6 +88,6 @@
     }
   },
   "local_adapter": "__init__.py, app/dubias_store.py and app/fingerprint.py are local adapters. Data updates replace only bundle.json + shared_detector.bin, never Python code.",
-  "checksum_note": "SHA256 and Git blob IDs provide traceability, not digital signatures or model identity authentication.",
-  "data_source": "npm lmfpd-data@0.0.1797250107772 (bundle.json built_at 2026-12-14T11:57:33.071Z)"
+  "checksum_note": "SHA256 and SHA-1 Git blob IDs provide traceability, not digital signatures or model identity authentication.",
+  "data_source": "npm lmfpd-data@0.0.1797620023779 (bundle.json built_at 2026-12-18T17:45:14.810Z)"
 }

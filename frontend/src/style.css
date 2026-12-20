@@ -228,6 +228,14 @@ summary::-webkit-details-marker { display: none; }
 .parameters-grid label { font-size: calc(11px * var(--font-scale, 1)) !important; }
 .parameters-grid select, .parameters-grid input { font-size: calc(12px * var(--font-scale, 1)); }
 .judge-section { border-top: 1px solid var(--border); margin-top: 23px; padding-top: 18px; }
+.watermark-grid { border-top: 1px solid var(--border); margin-top: 23px; padding-top: 18px; }
+.watermark-grid .field-hint { grid-column: 1 / -1; margin-top: 0; }
+.effort-picker { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 12px; }
+.effort-picker > p { margin-bottom: 4px; }
+.effort-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; min-width: 0; }
+.effort-row code { flex: 0 1 auto; max-width: 45%; overflow-wrap: anywhere; }
+.effort-row select { flex: 1 1 auto; width: auto; min-width: 120px; max-width: 340px; }
+.effort-row .small { flex: 1 1 120px; min-width: 0; }
 .switch-label { display: flex; align-items: center; justify-content: space-between; gap: 20px; cursor: pointer; }
 .switch-label strong { display: inline-flex; align-items: center; gap: 7px; font-size: calc(12px * var(--font-scale, 1)); }
 .switch-label .field-hint { margin-top: 3px; }

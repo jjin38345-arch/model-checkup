@@ -11,6 +11,8 @@ import xml.etree.ElementTree as ET
 from defusedxml import ElementTree as SafeET
 from defusedxml.common import DefusedXmlException
 
+from .watermark import watermark_in_text
+
 MAX_SVG_BYTES = 256 * 1024
 MAX_ANSWER_BYTES = 1024 * 1024
 SVG_NS = "http://www.w3.org/2000/svg"
@@ -277,7 +279,7 @@ def score_svg_art(case: dict, text: str) -> dict:
     return {"status": "review", "score": None, "max_score": 100, "reason": "；".join(notes), "artifact_svg": safe}
 
 
-def score_html_anim(text: str) -> dict:
+def score_html_anim(text: str, watermark: str | None = None) -> dict:
     code, _ = _find_block(text, ("html", "htm", ""), r"<!DOCTYPE html|<html\b", r"</html>")
     wrapped = False
     if code is None:
@@ -290,9 +292,18 @@ def score_html_anim(text: str) -> dict:
     if not re.search(r"<svg\b", code, re.I):
         raise UnsafeSVG("HTML 里没有用 SVG 绘制")
     notes = ["只给了 SVG，已包装成网页预览" if wrapped else "HTML 已保存",
-             "检测到动画 ✓" if _ANIMATION.search(code) else "未检测到动画代码 ✗",
-             "在隔离沙箱中播放（禁止联网），动画效果需人工评审"]
-    return {"status": "review", "score": None, "max_score": 100, "reason": "；".join(notes), "artifact_svg": None, "artifact_html": code}
+             "检测到动画 ✓" if _ANIMATION.search(code) else "未检测到动画代码 ✗"]
+    result = {"status": "review", "score": None, "max_score": 100, "artifact_svg": None, "artifact_html": code}
+    if watermark:
+        found = watermark_in_text(code, watermark)
+        result["watermark_text_found"] = found
+        if found is None:
+            notes.append(f"无法检查静态文字，请人工核对校验码 {watermark}")
+        else:
+            match = "找到" if found else "未找到"
+            notes.append(f"静态文字中{match}校验码 {watermark}，请在画面右下角核对")
+    notes.append("在隔离沙箱中播放（禁止联网），动画效果需人工评审")
+    return {**result, "reason": "；".join(notes)}
 
 
 def final_number(text: str):
@@ -413,7 +424,7 @@ def score_case(case: dict, response: dict) -> dict:
     expected = case.get("expected")
     if scorer in {"svg_art", "html_anim"}:
         try:
-            return score_svg_art(case, text) if scorer == "svg_art" else score_html_anim(text)
+            return score_svg_art(case, text) if scorer == "svg_art" else score_html_anim(text, case.get("watermark_code"))
         except UnsafeSVG as exc:
             return result("failed", str(exc))
         except RecursionError:

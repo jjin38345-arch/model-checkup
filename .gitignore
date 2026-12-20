@@ -1,6 +1,8 @@
 .venv/
 .tmp/
 pip-*/
+%SystemDrive%/
+.local/
 .data/
 __pycache__/
 *.pyc

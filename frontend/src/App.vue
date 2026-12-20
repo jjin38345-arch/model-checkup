@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Activity, ArrowUpRight, Check, ChevronRight, CircleAlert, Fingerprint, FlaskConical, History, KeyRound, LoaderCircle, LockKeyhole, Moon, Settings, ShieldCheck, Sun, X } from 'lucide-vue-next'
+import { Activity, ArrowUpRight, CalendarClock, Check, ChevronRight, CircleAlert, Fingerprint, FlaskConical, History, KeyRound, LoaderCircle, LockKeyhole, Moon, Settings, ShieldCheck, Sun, X } from 'lucide-vue-next'
 import type { AppPreferences, AppStatus, Catalog, Profile } from './types'
 import { api, clearSession } from './api'
 import { errorMessage } from './utils'
@@ -12,16 +12,19 @@ import RunResults from './components/RunResults.vue'
 import FingerprintsView from './components/FingerprintsView.vue'
 import ModalDialog from './components/ModalDialog.vue'
 import SettingsView from './components/SettingsView.vue'
-type Page = 'start' | 'history' | 'profiles' | 'fingerprints' | 'settings'
+import SchedulesView from './components/SchedulesView.vue'
+type Page = 'start' | 'history' | 'profiles' | 'fingerprints' | 'schedules' | 'settings'
 const nav = [
   { id: 'start' as const, name: '开始测试', icon: FlaskConical },
   { id: 'history' as const, name: '测试记录', icon: History },
   { id: 'profiles' as const, name: '密钥管理', icon: KeyRound },
   { id: 'fingerprints' as const, name: '指纹库', icon: Fingerprint },
+  { id: 'schedules' as const, name: '定时测试', icon: CalendarClock },
   { id: 'settings' as const, name: '设置', icon: Settings },
 ]
 const page = ref<Page>('start')
 const runId = ref('')
+const scheduleSourceRunId = ref('')
 const status = ref<AppStatus | null>(null)
 const booting = ref(true)
 const bootError = ref('')
@@ -52,7 +55,10 @@ function readRoute() {
   page.value = match?.id || 'start'; runId.value = ''
 }
 function focusMain() { const main = document.getElementById('main-content'); main?.focus(); main?.scrollIntoView({ block: 'start' }) }
-function navigate(target: Page) { window.location.hash = `/${target}`; readRoute(); window.scrollTo({ top: 0 }) }
+function navigate(target: Page) { scheduleSourceRunId.value = ''; window.location.hash = `/${target}`; readRoute(); window.scrollTo({ top: 0 }) }
+// 先导航再写入来源报告：同一个报告再次点“设为定时测试”也会重新触发弹窗，
+// 而普通地进入定时页（侧栏、返回等）不会残留上一次报告的预填。
+function scheduleFromRun(id: string) { navigate('schedules'); scheduleSourceRunId.value = id }
 function openRun(id: string) { window.location.hash = `/runs/${encodeURIComponent(id)}`; readRoute(); window.scrollTo({ top: 0 }) }
 function notify(message: string) { toast.value = message; clearTimeout(toastTimer); toastTimer = setTimeout(() => { toast.value = '' }, 5500) }
 async function loadProfiles() {
@@ -130,7 +136,7 @@ onBeforeUnmount(() => { clearTimeout(toastTimer); window.removeEventListener('ha
   <div v-else class="app-shell">
     <aside class="sidebar"><a href="#/start" class="brand" aria-label="模型检测首页"><span class="brand-mark"><Activity :size="23" :stroke-width="2.3" /></span><span><strong>模型检测</strong><small>Model Checkup</small></span></a><div class="nav-label">工作空间</div><nav aria-label="主导航"><a v-for="item in nav" :key="item.id" :href="`#/${item.id}`" class="nav-item" :class="{ active: page === item.id }" :aria-current="page === item.id ? 'page' : undefined" @click.prevent="navigate(item.id)"><component :is="item.icon" :size="19" /><span>{{ item.name }}</span><ChevronRight v-if="page === item.id" :size="14" class="nav-chevron" /></a></nav><div class="sidebar-bottom"><div class="local-service"><span class="status-dot" /><strong>本地服务已连接</strong><span class="small muted">v{{ status.version }}</span></div><p>密钥在本地加密保存<br />每次测试都由你确认开始</p><button class="sidebar-help" @click="navigate('profiles')"><ShieldCheck :size="15" />管理你的连接<ArrowUpRight :size="14" /></button></div></aside>
     <div class="workspace"><header class="topbar"><div class="breadcrumb"><span>工作空间</span><ChevronRight :size="14" /><strong>{{ pageName }}</strong><template v-if="runId"><ChevronRight :size="14" /><span>检测结果</span></template></div><div class="topbar-actions"><span class="unlock-status"><span class="status-dot" />保险箱已解锁</span><button class="button small-button lock-button" :disabled="locking" @click="lockOpen = true"><LockKeyhole :size="14" />锁定</button><span class="topbar-divider" /><button class="icon-button" :aria-label="theme === 'light' ? '切换到深色主题' : '切换到浅色主题'" @click="toggleTheme"><Moon v-if="theme === 'light'" :size="18" /><Sun v-else :size="18" /></button></div></header>
-      <main id="main-content" tabindex="-1" class="main-content"><div v-if="workspaceError" class="alert error workspace-alert" role="alert"><CircleAlert :size="17" /><span>{{ workspaceError }}</span><button class="text-button push-right" @click="loadWorkspace">重新加载</button></div><RunBuilder v-show="page === 'start'" :profiles="profiles" :catalog="catalog" :loading="workspaceLoading" @manage-keys="navigate('profiles')" @started="openRun" @retry="loadWorkspace" @catalog-changed="loadWorkspace" @models-changed="loadProfiles" @notify="notify" /><HistoryView v-if="page === 'history' && !runId" @open="openRun" @start="navigate('start')" /><RunResults v-if="page === 'history' && runId" :id="runId" :key="runId" :catalog="catalog" @back="navigate('history')" @notify="notify" /><ProfilesView v-if="page === 'profiles'" :profiles="profiles" @changed="loadProfiles" @notify="notify" @start="navigate('start')" /><FingerprintsView v-if="page === 'fingerprints'" @notify="notify" @open-settings="navigate('settings')" /><SettingsView v-if="page === 'settings'" @locked="expire" @settings-saved="settingsSaved" @catalog-changed="loadWorkspace" @port-changed="onPortChanged" @quit="onQuit" @notify="notify" /></main>
+       <main id="main-content" tabindex="-1" class="main-content"><div v-if="workspaceError" class="alert error workspace-alert" role="alert"><CircleAlert :size="17" /><span>{{ workspaceError }}</span><button class="text-button push-right" @click="loadWorkspace">重新加载</button></div><RunBuilder v-show="page === 'start'" :profiles="profiles" :catalog="catalog" :loading="workspaceLoading" @manage-keys="navigate('profiles')" @started="openRun" @retry="loadWorkspace" @catalog-changed="loadWorkspace" @models-changed="loadProfiles" @notify="notify" /><HistoryView v-if="page === 'history' && !runId" @open="openRun" @start="navigate('start')" /><RunResults v-if="page === 'history' && runId" :id="runId" :key="runId" :catalog="catalog" :profiles="profiles" @back="navigate('history')" @notify="notify" @schedule="scheduleFromRun" @started="openRun" @open-run="openRun" /><ProfilesView v-if="page === 'profiles'" :profiles="profiles" @changed="loadProfiles" @notify="notify" @start="navigate('start')" /><FingerprintsView v-if="page === 'fingerprints'" @notify="notify" @open-settings="navigate('settings')" /><SchedulesView v-if="page === 'schedules'" :profiles="profiles" :source-run-id="scheduleSourceRunId" @open-run="openRun" @notify="notify" @source-consumed="scheduleSourceRunId = ''" /><SettingsView v-if="page === 'settings'" @locked="expire" @settings-saved="settingsSaved" @catalog-changed="loadWorkspace" @port-changed="onPortChanged" @quit="onQuit" @notify="notify" /></main>
       <footer class="workspace-footer"><span>模型检测 <span class="dot-separator">/</span> 看能力，也看证据</span><span><ShieldCheck :size="12" />本地优先 · 非 IQ 诊断</span></footer>
     </div>
   </div>

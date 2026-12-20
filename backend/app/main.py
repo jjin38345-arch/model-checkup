@@ -22,10 +22,12 @@ from .fingerprint import FingerprintEngine, fingerprint_summary
 from .fingerprint_updates import FingerprintStore, FingerprintUpdateError
 from .preferences import Preferences, PreferencesPatch
 from .runner import RunConfig, Runner
+from .schedules import ScheduleCreateBody, ScheduleUpdateBody, ScheduleService
 from .storage import Storage, utcnow
 from .gateway import Gateway, GatewayError
 from .vault import Vault
 from .model_cache import ModelCache
+from .effort import all_levels
 
 COOKIE = "modelbench_session"
 
@@ -80,6 +82,10 @@ class ProfileUpdateBody(ProfileBody):
 class ReviewBody(BaseModel):
     score: float = Field(ge=0, le=100, allow_inf_nan=False)
     note: str = Field(default="", max_length=2000)
+
+
+class RerunBody(BaseModel):
+    revision: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
 
 
 class CaseEditBody(BaseModel):
@@ -152,12 +158,15 @@ def create_app(settings: Settings | None = None, gateway=None):
     model_cache = ModelCache(storage)
     storage.interrupt_runs()
     maintenance = asyncio.Lock()
+    schedules = ScheduleService(storage, runner, vault, maintenance, gateway=gateway)
     restarting = False
     cookie_name = f"{COOKIE}_native_{settings.listen_port}" if settings.runtime_mode == "native" else COOKIE
 
     @asynccontextmanager
     async def lifespan(app):
+        schedules.start()
         yield
+        await schedules.shutdown()
         await runner.shutdown()
         vault.sessions.clear()
         storage.close()
@@ -165,6 +174,7 @@ def create_app(settings: Settings | None = None, gateway=None):
     app = FastAPI(title="本地模型检测", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.storage, app.state.vault, app.state.runner = storage, vault, runner
     app.state.fingerprint_store = store
+    app.state.schedules = schedules
     app.state.model_cache = model_cache
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
 
@@ -221,11 +231,12 @@ def create_app(settings: Settings | None = None, gateway=None):
         return current
 
     def require_idle():
-        if runner.tasks:
+        # 只等真正的测试任务或定时执行；手动探活最多 60 秒，不阻塞改题/删指纹库等无关操作。
+        if runner.tasks or schedules.executing():
             raise HTTPException(409, "请先完成或取消正在排队、运行的测试")
 
     def check_session(current):
-        if not current.key:
+        if not vault.is_active(current):
             raise HTTPException(401, "会话已失效，请重新解锁")
         if restarting:
             raise HTTPException(409, "应用正在切换到新端口")
@@ -258,6 +269,13 @@ def create_app(settings: Settings | None = None, gateway=None):
         document["results"] = []
         for item in run["results"]:
             result = {k: v for k, v in item.items() if k not in {"artifact_svg", "artifact_html"}}
+            if item.get("artifact_html") and item.get("watermark_code") and "watermark_text_found" not in item:
+                # 旧版只匹配源码；仅修正展示提示，不重判或改写历史记录。
+                code = item["watermark_code"]
+                reason = item.get("reason") or ""
+                for legacy in (f"校验码 {code} 已出现在作品中 ✓", f"未找到校验码 {code} ✗"):
+                    reason = reason.replace(legacy, f"校验码 {code}：旧版仅检查源码，请在画面右下角人工核对")
+                result["reason"] = reason
             if item.get("artifact_svg"):
                 result["artifact_url"] = f"/api/runs/{run['id']}/results/{item['id']}/artifact.svg"
             elif item.get("artifact_html"):
@@ -273,7 +291,7 @@ def create_app(settings: Settings | None = None, gateway=None):
 
     @app.get("/api/status")
     async def status(request: Request):
-        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.4.3"}
+        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.5.19"}
 
     @app.post("/api/vault/setup")
     async def setup(body: PasswordBody):
@@ -289,8 +307,10 @@ def create_app(settings: Settings | None = None, gateway=None):
 
     @app.post("/api/vault/lock")
     async def lock(current=Depends(session)):
-        await runner.cancel_owner(current.token_hash)
-        vault.lock(current)
+        async with maintenance:
+            await schedules.cancel_owner(current.token_hash)
+            await runner.cancel_owner(current.token_hash)
+            vault.lock(current)
         response = JSONResponse({"locked": True})
         response.delete_cookie(cookie_name, path="/api")
         return response
@@ -372,9 +392,13 @@ def create_app(settings: Settings | None = None, gateway=None):
         profile = storage.profile(profile_id)
         if not profile:
             raise HTTPException(404, "密钥配置不存在")
+        if schedules.busy():
+            raise HTTPException(409, "定时任务或另一次探活正在进行，请稍后再手动探活")
         key = vault.decrypt_profile(current, profile_id)
         gateway = runner.gateway or Gateway(profile["base_url"])
         result = {"model": body.model, "protocol": profile["protocol"], "prompt": body.prompt, "at": utcnow()}
+        # 手动探活也计入忙碌：到期的定时计划在你完成这次探测前只会跳过，不并发发起请求。
+        schedules.begin_manual_probe()
         try:
             response = await probe_with_disconnect(request, lambda: gateway.generate(
                 key=key, model=body.model, protocol=profile["protocol"],
@@ -388,6 +412,8 @@ def create_app(settings: Settings | None = None, gateway=None):
         except GatewayError as error:
             result.update(ok=False, error=error.message, detail=error.detail, error_kind=error.kind,
                           metrics=error.metrics or {}, diagnostic=error.diagnostic)
+        finally:
+            schedules.end_manual_probe()
         summary = {k: result.get(k) for k in ("ok", "model", "at", "error_kind")}
         summary["total_ms"] = (result.get("metrics") or {}).get("total_ms")
         probes = storage.meta("profile_probes") or {}
@@ -408,6 +434,10 @@ def create_app(settings: Settings | None = None, gateway=None):
         existing = storage.profile(profile_id)
         if not existing:
             raise HTTPException(404, "密钥配置不存在")
+        if schedules.executing():
+            raise HTTPException(409, "请先等待正在执行的定时任务结束，再进行编辑")
+        if schedules.in_use(profile_id):
+            raise HTTPException(409, "有定时计划引用此密钥；请先删除相关计划，再进行编辑")
         if any(storage.run(rid)["config"].get("profile_id") == profile_id or (storage.run(rid)["config"].get("judge") or {}).get("profile_id") == profile_id for rid in runner.tasks):
             raise HTTPException(409, "请先完成或取消使用此密钥的测试，再进行编辑")
         result = vault.update_profile(current, profile_id, body.name, body.key, body.protocol, body.base_url)
@@ -420,6 +450,10 @@ def create_app(settings: Settings | None = None, gateway=None):
     async def remove_profile(profile_id: str, current=Depends(session)):
         if not storage.profile(profile_id):
             raise HTTPException(404, "密钥配置不存在")
+        if schedules.executing():
+            raise HTTPException(409, "请先等待正在执行的定时任务结束，再进行删除")
+        if schedules.in_use(profile_id):
+            raise HTTPException(409, "有定时计划引用此密钥；请先删除相关计划，再删除密钥")
         if any(storage.run(rid)["config"].get("profile_id") == profile_id or (storage.run(rid)["config"].get("judge") or {}).get("profile_id") == profile_id for rid in runner.tasks):
             raise HTTPException(409, "请先完成或取消使用此密钥的测试")
         storage.delete_profile(profile_id)
@@ -446,6 +480,10 @@ def create_app(settings: Settings | None = None, gateway=None):
         ids = [item["id"] for item in fetched]
         saved = model_cache.save(profile_id, ids)
         return {"models": [{"id": item} for item in saved["models"]], "fetched_at": saved["fetched_at"], "cached": True}
+
+    @app.get("/api/effort-levels")
+    async def effort_levels(current=Depends(session)):
+        return all_levels()
 
     @app.get("/api/catalog")
     async def catalog(current=Depends(session)):
@@ -552,10 +590,72 @@ def create_app(settings: Settings | None = None, gateway=None):
             get_run(run_id)
             return runner.retry(run_id, current)
 
+    @app.post("/api/runs/{run_id}/rerun", status_code=202)
+    async def rerun_run(run_id: str, body: RerunBody, current=Depends(session)):
+        """按原配置重跑全部模型与题目，作为一条独立的新记录。"""
+        async with maintenance:
+            check_session(current)
+            get_run(run_id)
+            try:
+                return {"id": runner.rerun(run_id, current, body.revision)}
+            except ValueError as error:
+                if "预估已过期" in str(error):
+                    raise HTTPException(409, str(error)) from None
+                raise
+
+    @app.get("/api/runs/{run_id}/rerun-preview")
+    async def rerun_preview(run_id: str, current=Depends(session)):
+        get_run(run_id)
+        check_session(current)
+        return runner.rerun_preview(run_id, current)
+
     @app.post("/api/runs/{run_id}/cancel")
     async def cancel(run_id: str, current=Depends(session)):
         get_run(run_id)
         return present_run(await runner.cancel(run_id))
+
+    @app.get("/api/schedules")
+    async def list_schedules(current=Depends(session)):
+        return schedules.list()
+
+    @app.get("/api/schedules/{schedule_id}")
+    async def get_schedule(schedule_id: str, current=Depends(session)):
+        try:
+            return schedules.get(schedule_id)
+        except ValueError as error:
+            raise HTTPException(404, str(error)) from None
+
+    @app.post("/api/schedules", status_code=201)
+    async def create_schedule(body: ScheduleCreateBody, current=Depends(session)):
+        async with maintenance:
+            check_session(current)
+            return schedules.create(body, current)
+
+    @app.patch("/api/schedules/{schedule_id}")
+    async def update_schedule(schedule_id: str, body: ScheduleUpdateBody, current=Depends(session)):
+        async with maintenance:
+            check_session(current)
+            try:
+                return await schedules.update(schedule_id, body)
+            except ValueError as error:
+                raise HTTPException(404 if str(error) == "定时计划不存在" else 400, str(error)) from None
+
+    @app.delete("/api/schedules/{schedule_id}", status_code=204)
+    async def delete_schedule(schedule_id: str, current=Depends(session)):
+        async with maintenance:
+            check_session(current)
+            try:
+                await schedules.delete(schedule_id)
+            except ValueError as error:
+                raise HTTPException(404, str(error)) from None
+        return Response(status_code=204)
+
+    @app.get("/api/schedules/{schedule_id}/results")
+    async def schedule_results(schedule_id: str, current=Depends(session)):
+        try:
+            return schedules.results(schedule_id)
+        except ValueError as error:
+            raise HTTPException(404, str(error)) from None
 
     @app.get("/api/runs/{run_id}/events")
     async def events(run_id: str, request: Request, current=Depends(session)):
