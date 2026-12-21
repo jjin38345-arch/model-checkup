@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ArrowDownToLine, FolderOpen, Globe2, LoaderCircle, LockKeyhole, Power, Server, Trash2, Type, Upload } from 'lucide-vue-next'
+import { ArrowDownToLine, Check, FolderOpen, Globe2, LoaderCircle, LockKeyhole, Palette, Power, Server, Trash2, Type, Upload } from 'lucide-vue-next'
 import { api } from '../api'
+import { ACCENTS, type ThemeAccent } from '../theme'
 import type { AppPreferences, QuestionPack, RuntimeInfo } from '../types'
 import { errorMessage } from '../utils'
 import ModalDialog from './ModalDialog.vue'
 import PasswordRules from './PasswordRules.vue'
 
+const props = defineProps<{ accent: ThemeAccent }>()
 const emit = defineEmits<{
+  accentChanged: [accent: ThemeAccent]
   settingsSaved: [preferences: AppPreferences]
   catalogChanged: []
   locked: []
@@ -202,6 +205,19 @@ onMounted(load)
     <div v-if="loading" class="panel loading-line"><LoaderCircle :size="19" class="spin" />正在读取设置…</div>
     <div v-else-if="loadError" class="alert error" role="alert"><span>{{ loadError }}</span><button class="text-button push-right" @click="load">重试</button></div>
     <div v-else-if="preferences && runtime" class="settings-grid">
+      <section class="panel theme-settings">
+        <div class="panel-heading"><div><h2><Palette :size="18" />配色主题</h2><p>点选立即生效，选择保存在这台浏览器。</p></div><span class="badge accent-current">{{ ACCENTS.find(option => option.id === props.accent)?.name }}</span></div>
+        <fieldset class="accent-options" aria-label="选择配色主题">
+          <legend class="visually-hidden">配色主题</legend>
+          <label v-for="option in ACCENTS" :key="option.id" class="accent-option" :class="{ selected: props.accent === option.id }">
+            <input class="visually-hidden" type="radio" name="settings-accent" :value="option.id" :checked="props.accent === option.id" @change="emit('accentChanged', option.id)" />
+            <span class="accent-preview" :style="{ '--preview-bg': option.preview.background, '--preview-surface': option.preview.surface, '--preview-accent': option.preview.accent, '--preview-strong': option.preview.strong, '--preview-muted': option.preview.muted }" aria-hidden="true"><span class="accent-preview-card"><i /><i /><i /></span><span class="accent-preview-button" /></span>
+            <span class="accent-copy"><strong>{{ option.name }}</strong><span>{{ option.description }}</span></span>
+            <Check v-if="props.accent === option.id" class="accent-check" :size="15" aria-hidden="true" />
+          </label>
+        </fieldset>
+        <p class="field-hint accent-hint">右上角的月亮 / 太阳按钮可随时切换浅色与深色，每套配色都有对应的明暗外观。</p>
+      </section>
       <section class="panel">
         <div class="panel-heading"><h2><Type :size="18" />界面显示</h2></div>
         <form class="section-body stack-form" @submit.prevent="savePreference('font')">
@@ -281,6 +297,32 @@ onMounted(load)
 
 <style scoped>
 .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+.theme-settings { grid-column: 1 / -1; }
+.theme-settings .panel-heading > div { display: block; }
+.theme-settings .panel-heading p { margin-top: 3px; }
+.accent-current { margin-left: auto; color: var(--primary-text); background: var(--primary-soft); }
+.accent-options { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; padding: 20px; margin: 0; border: 0; min-width: 0; }
+.accent-option { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 10px; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); cursor: pointer; transition: transform .18s, border-color .18s, box-shadow .18s, background .18s; }
+.accent-option:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--primary) 42%, var(--border)); box-shadow: 0 8px 18px color-mix(in srgb, var(--text) 8%, transparent); }
+.accent-option:active { transform: translateY(-1px) scale(.985); }
+.accent-option.selected { border-color: var(--primary); background: color-mix(in srgb, var(--primary-soft) 50%, var(--surface)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 18%, transparent); }
+.accent-option:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 3px; }
+.accent-option input:focus-visible { outline: none; }
+.accent-preview { display: flex; align-items: center; gap: 8px; padding: 12px 10px; border-radius: 11px; background: var(--preview-bg); }
+.accent-preview-card { display: flex; flex: 1; flex-direction: column; gap: 5px; padding: 9px; border-radius: 8px; background: var(--preview-surface); box-shadow: 0 2px 6px color-mix(in srgb, var(--text) 8%, transparent); }
+.accent-preview-card i { display: block; height: 4px; border-radius: 99px; background: var(--preview-muted); opacity: .7; }
+.accent-preview-card i:first-child { width: 64%; height: 6px; opacity: 1; background: var(--preview-strong); }
+.accent-preview-card i:last-child { width: 78%; }
+.accent-preview-button { display: block; flex: 0 0 19px; width: 19px; height: 19px; border-radius: 7px; background: var(--preview-accent); box-shadow: 0 2px 5px color-mix(in srgb, var(--preview-accent) 28%, transparent); }
+.accent-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-inline: 2px; }
+.accent-copy strong { font-size: calc(13px * var(--font-scale, 1)); }
+.accent-copy > span { color: var(--muted); font-size: calc(11px * var(--font-scale, 1)); line-height: 1.55; }
+.accent-check { position: absolute; top: -6px; right: -6px; padding: 4px; box-sizing: content-box; border: 2px solid var(--surface); border-radius: 50%; color: var(--on-primary); background: var(--primary); }
+.accent-hint { padding: 0 20px 18px; margin-top: 0; }
+@media (max-width: 980px) { .accent-options { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .accent-options { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; padding: 14px; } .accent-hint { padding-inline: 14px; } }
+@media (max-width: 340px) { .accent-options { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .accent-option:hover, .accent-option:active { transform: none !important; } }
 .settings-inline { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
 .settings-inline > p { flex: 1 1 160px; }
 .settings-save { margin-top: 12px; }

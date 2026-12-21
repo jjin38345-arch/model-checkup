@@ -1,0 +1,83 @@
+// @ts-nocheck
+import { readFileSync } from 'node:fs'
+import { describe, expect, it, vi } from 'vitest'
+import { ACCENTS, ACCENT_STORAGE_KEY, DEFAULT_ACCENT, THEME_STORAGE_KEY, applyThemeAttributes, isThemeAccent, normalizeAccent, readAccent, resolveThemeMode, saveAccent, themeColor } from './theme'
+
+describe('首屏主题脚本与运行时定义一致', () => {
+  it('boot-theme.js 的浅深两套色值与 THEME_COLORS 完全相同', () => {
+    const script = readFileSync(new URL('../public/boot-theme.js', import.meta.url), 'utf8')
+    const match = script.match(/var colors = (\{[^;]+\});/)
+    expect(match).toBeTruthy()
+    const colors = Function('return ' + match![1])() as Record<string, [string, string]>
+    for (const option of ACCENTS) {
+      expect(colors[option.id]).toEqual([themeColor('light', option.id), themeColor('dark', option.id)])
+    }
+    expect(Object.keys(colors).sort()).toEqual(ACCENTS.map(option => option.id).sort())
+  })
+  it('boot-theme.js 只读取主题键并写入 DOM 属性，不联网、不写其他存储', () => {
+    const script = readFileSync(new URL('../public/boot-theme.js', import.meta.url), 'utf8')
+    expect(script).not.toMatch(/fetch\(|XMLHttpRequest|WebSocket|eval\(|innerHTML/)
+    expect(script).not.toMatch(/setItem|removeItem/)
+    expect(script).not.toMatch(/key|answer|password|token/i)
+    expect(script).toContain(THEME_STORAGE_KEY)
+    expect(script).toContain(ACCENT_STORAGE_KEY)
+  })
+})
+
+describe('主题模式与配色', () => {
+  it('默认使用暖色，并保留原有明暗模式规则', () => {
+    expect(DEFAULT_ACCENT).toBe('warm')
+    expect(readAccent(null)).toBe('warm')
+    expect(resolveThemeMode('dark', false)).toBe('dark')
+    expect(resolveThemeMode('light', true)).toBe('light')
+    expect(resolveThemeMode(null, true)).toBe('dark')
+    expect(resolveThemeMode('invalid', false)).toBe('light')
+  })
+  it('提供五套可区分的配色，非法或过期的存储值回退默认暖色', () => {
+    expect(ACCENTS.map(option => option.id)).toEqual(['warm', 'ocean', 'forest', 'violet', 'amber'])
+    expect(new Set(ACCENTS.map(option => option.name)).size).toBe(5)
+    for (const option of ACCENTS) {
+      expect(isThemeAccent(option.id)).toBe(true)
+      expect(Object.values(option.preview).every(value => /^#[0-9a-f]{6}$/i.test(value))).toBe(true)
+    }
+    expect(normalizeAccent('__proto__')).toBe('warm')
+    expect(normalizeAccent('')).toBe('warm')
+    expect(normalizeAccent(null)).toBe('warm')
+    expect(readAccent({ getItem: key => key === ACCENT_STORAGE_KEY ? 'forest' : null })).toBe('forest')
+    expect(readAccent({ getItem: () => 'not-a-theme' })).toBe('warm')
+  })
+  it('存储不可用时不抛错，不破坏当前主题', () => {
+    const failing = { getItem: () => { throw new Error('blocked') }, setItem: () => { throw new Error('blocked') } }
+    expect(readAccent(failing)).toBe('warm')
+    expect(saveAccent(failing, 'ocean')).toBe(false)
+    const setItem = vi.fn()
+    expect(saveAccent({ setItem }, 'violet')).toBe(true)
+    expect(setItem).toHaveBeenCalledWith(ACCENT_STORAGE_KEY, 'violet')
+  })
+  it('配色和明暗同时写入 DOM 与浏览器栏颜色', () => {
+    const root = { dataset: {} as Record<string, string> }
+    const meta = { setAttribute: vi.fn() }
+    applyThemeAttributes(root, meta, 'dark', 'ocean')
+    expect(root.dataset).toEqual({ theme: 'dark', accent: 'ocean' })
+    expect(meta.setAttribute).toHaveBeenLastCalledWith('content', '#121b21')
+    applyThemeAttributes(root, meta, 'light', 'violet')
+    expect(root.dataset).toEqual({ theme: 'light', accent: 'violet' })
+    expect(meta.setAttribute).toHaveBeenLastCalledWith('content', '#6d50a8')
+    for (const mode of ['light', 'dark'] as const) for (const option of ACCENTS) expect(themeColor(mode, option.id)).toMatch(/^#[0-9a-f]{6}$/)
+    expect(themeColor('invalid' as never, 'ocean')).toBe(themeColor('light', 'ocean'))
+    applyThemeAttributes(root, meta, 'invalid' as never, '__proto__' as never)
+    expect(root.dataset).toEqual({ theme: 'light', accent: 'warm' })
+  })
+})
+
+describe('主题存储键兼容', () => {
+  it('配色与明暗使用独立键，原有明暗偏好不被覆盖', () => {
+    const values = new Map([[THEME_STORAGE_KEY, 'dark']])
+    const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) }
+    expect(readAccent(storage)).toBe('warm')
+    saveAccent(storage, 'amber')
+    expect(values.get(THEME_STORAGE_KEY)).toBe('dark')
+    expect(values.get(ACCENT_STORAGE_KEY)).toBe('amber')
+    expect(readAccent(storage)).toBe('amber')
+  })
+})

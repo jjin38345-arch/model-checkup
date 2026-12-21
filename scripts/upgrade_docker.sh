@@ -59,7 +59,8 @@ else
   done
 
   step "构建 $NEW_IMAGE（旧容器此时仍在运行）"
-  STAGE="$(mktemp -d -p "$HOME" .modelcheckup-build.XXXXXXXX)"
+  mkdir -p "$PROJECT/.tmp"
+  STAGE="$(mktemp -d -p "$PROJECT/.tmp" .modelcheckup-build.XXXXXXXX)"
   trap 'rm -rf "$STAGE"' EXIT
   python3 -m zipfile -e "$SRC_ZIP" "$STAGE"
   BUILD_ARGS=()

@@ -53,18 +53,22 @@ def build_frontend(npm):
 
     esbuild 在含中文的项目路径下读取上级目录时会报
     "Cannot read directory '..': Access is denied"，管理员身份也一样；前端目录自包含，
-    整体复制到 %LOCALAPPDATA%\\Temp 下构建即可绕开。
+    整体复制到工作区内 .tmp/build-frontend/<短名>/frontend 下构建即可绕开，也便于统一清理。
+    独立副本（不是目录联接）必须保留足够短的工作路径，避免 Windows esbuild 权限错误。
     """
     source = ROOT / "frontend"
-    base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Temp"
+    base = ROOT / ".tmp" / "build-frontend"
     base.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix="modelcheckup-fe-", dir=base))
+    root = Path(tempfile.mkdtemp(prefix="fe-", dir=base))
+    work = root / "work"
     try:
         target = work / "frontend"
         top_level_skip = {"dist"}
         shutil.copytree(source, target, ignore=lambda folder, names: top_level_skip & set(names) if Path(folder) == source else set())
         print(f"前端构建目录：{target}", flush=True)
-        subprocess.run([npm, "run", "build"], cwd=target, check=True)
+        # 工作区内临时副本用 Vite 原生配置加载器，绕开 Windows 下 esbuild 读取上级目录的权限问题。
+        subprocess.run([npm, "exec", "--", "vue-tsc", "-b"], cwd=target, check=True)
+        subprocess.run([npm, "exec", "--", "vite", "build", "--configLoader", "native"], cwd=target, check=True)
         built = target / "dist"
         if not (built / "index.html").is_file():
             raise SystemExit("前端构建未生成 dist/index.html。")
@@ -76,7 +80,7 @@ def build_frontend(npm):
             shutil.rmtree(old_dist)
         os.replace(staging, old_dist)
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def check_versions():

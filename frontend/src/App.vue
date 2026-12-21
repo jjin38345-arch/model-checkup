@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Activity, ArrowUpRight, CalendarClock, Check, ChevronRight, CircleAlert, Fingerprint, FlaskConical, History, KeyRound, LoaderCircle, LockKeyhole, Moon, Settings, ShieldCheck, Sun, X } from 'lucide-vue-next'
+import { Activity, ArrowUpRight, CalendarClock, Check, ChevronRight, CircleAlert, Fingerprint, FlaskConical, History, KeyRound, LayoutDashboard, LoaderCircle, LockKeyhole, Moon, Settings, ShieldCheck, Sun, X } from 'lucide-vue-next'
 import type { AppPreferences, AppStatus, Catalog, Profile } from './types'
 import { api, clearSession } from './api'
 import { errorMessage } from './utils'
+import { THEME_STORAGE_KEY, applyThemeAttributes, readAccent, resolveThemeMode, saveAccent, type ThemeAccent, type ThemeMode } from './theme'
 import AuthGate from './components/AuthGate.vue'
 import RunBuilder from './components/RunBuilder.vue'
 import ProfilesView from './components/ProfilesView.vue'
@@ -13,8 +14,9 @@ import FingerprintsView from './components/FingerprintsView.vue'
 import ModalDialog from './components/ModalDialog.vue'
 import SettingsView from './components/SettingsView.vue'
 import SchedulesView from './components/SchedulesView.vue'
-type Page = 'start' | 'history' | 'profiles' | 'fingerprints' | 'schedules' | 'settings'
-const nav = [
+import DashboardView from './components/DashboardView.vue'
+type Page = 'overview' | 'start' | 'history' | 'profiles' | 'fingerprints' | 'schedules' | 'settings'
+const nav = [{ id: 'overview' as const, name: '概览', icon: LayoutDashboard },
   { id: 'start' as const, name: '开始测试', icon: FlaskConical },
   { id: 'history' as const, name: '测试记录', icon: History },
   { id: 'profiles' as const, name: '密钥管理', icon: KeyRound },
@@ -22,7 +24,7 @@ const nav = [
   { id: 'schedules' as const, name: '定时测试', icon: CalendarClock },
   { id: 'settings' as const, name: '设置', icon: Settings },
 ]
-const page = ref<Page>('start')
+const page = ref<Page>('overview')
 const runId = ref('')
 const scheduleSourceRunId = ref('')
 const status = ref<AppStatus | null>(null)
@@ -36,23 +38,27 @@ const workspaceLoading = ref(false)
 const locking = ref(false)
 const lockOpen = ref(false)
 const toast = ref('')
-const theme = ref<'light' | 'dark'>('light')
+const theme = ref<ThemeMode>('light')
+const accent = ref<ThemeAccent>('warm')
 let toastTimer: ReturnType<typeof setTimeout> | undefined
 let workspaceGeneration = 0
-const pageName = computed(() => nav.find(item => item.id === page.value)?.name || '开始测试')
+const pageName = computed(() => nav.find(item => item.id === page.value)?.name || '概览')
 function applyTheme() {
-  document.documentElement.dataset.theme = theme.value
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme.value === 'dark' ? '#101c20' : '#11685f')
+  applyThemeAttributes(document.documentElement, document.querySelector('meta[name="theme-color"]'), theme.value, accent.value)
 }
 function toggleTheme() {
   theme.value = theme.value === 'light' ? 'dark' : 'light'; applyTheme()
-  try { localStorage.setItem('model-checkup-theme', theme.value) } catch { /* Private browsing may disallow storage. */ }
+  try { localStorage.setItem(THEME_STORAGE_KEY, theme.value) } catch { /* Private browsing may disallow storage. */ }
+}
+function changeAccent(value: ThemeAccent) {
+  accent.value = value; applyTheme()
+  try { saveAccent(localStorage, value) } catch { /* The current session keeps the selected theme. */ }
 }
 function readRoute() {
   const hash = window.location.hash.slice(1)
   if (hash.startsWith('/runs/')) { page.value = 'history'; try { runId.value = decodeURIComponent(hash.slice(6)) } catch { runId.value = '' }; return }
   const match = nav.find(item => `/${item.id}` === hash)
-  page.value = match?.id || 'start'; runId.value = ''
+  page.value = match?.id || 'overview'; runId.value = ''
 }
 function focusMain() { const main = document.getElementById('main-content'); main?.focus(); main?.scrollIntoView({ block: 'start' }) }
 function navigate(target: Page) { scheduleSourceRunId.value = ''; window.location.hash = `/${target}`; readRoute(); window.scrollTo({ top: 0 }) }
@@ -111,7 +117,8 @@ async function lock() {
   finally { locking.value = false }
 }
 onMounted(() => {
-  try { const saved = localStorage.getItem('model-checkup-theme'); theme.value = saved === 'dark' || (saved !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light' } catch { /* Theme preference is optional. */ }
+  try { theme.value = resolveThemeMode(localStorage.getItem(THEME_STORAGE_KEY), window.matchMedia('(prefers-color-scheme: dark)').matches) } catch { /* Theme preference is optional. */ }
+  try { accent.value = readAccent(localStorage) } catch { /* Accent preference is optional. */ }
   try { applyFontSize(Number(localStorage.getItem('model-checkup-font-size')) || 16) } catch { applyFontSize(16) }
   applyTheme(); readRoute(); window.addEventListener('hashchange', readRoute); window.addEventListener('vault-session-expired', onExpired); void boot()
 })
@@ -134,9 +141,9 @@ onBeforeUnmount(() => { clearTimeout(toastTimer); window.removeEventListener('ha
     <footer class="welcome-footer"><span>本地优先，审慎判断。</span><span>API 调用按服务商规则计费 <span class="dot-separator">·</span> {{ status?.version ? `v${status.version}` : '模型检测' }}</span></footer>
   </div>
   <div v-else class="app-shell">
-    <aside class="sidebar"><a href="#/start" class="brand" aria-label="模型检测首页"><span class="brand-mark"><Activity :size="23" :stroke-width="2.3" /></span><span><strong>模型检测</strong><small>Model Checkup</small></span></a><div class="nav-label">工作空间</div><nav aria-label="主导航"><a v-for="item in nav" :key="item.id" :href="`#/${item.id}`" class="nav-item" :class="{ active: page === item.id }" :aria-current="page === item.id ? 'page' : undefined" @click.prevent="navigate(item.id)"><component :is="item.icon" :size="19" /><span>{{ item.name }}</span><ChevronRight v-if="page === item.id" :size="14" class="nav-chevron" /></a></nav><div class="sidebar-bottom"><div class="local-service"><span class="status-dot" /><strong>本地服务已连接</strong><span class="small muted">v{{ status.version }}</span></div><p>密钥在本地加密保存<br />每次测试都由你确认开始</p><button class="sidebar-help" @click="navigate('profiles')"><ShieldCheck :size="15" />管理你的连接<ArrowUpRight :size="14" /></button></div></aside>
+    <aside class="sidebar"><a href="#/overview" class="brand" aria-label="模型检测概览"><span class="brand-mark"><Activity :size="23" :stroke-width="2.3" /></span><span><strong>模型检测</strong><small>Model Checkup</small></span></a><div class="nav-label">工作空间</div><nav aria-label="主导航"><a v-for="item in nav" :key="item.id" :href="`#/${item.id}`" class="nav-item" :class="{ active: page === item.id }" :aria-current="page === item.id ? 'page' : undefined" @click.prevent="navigate(item.id)"><component :is="item.icon" :size="19" /><span>{{ item.name }}</span><ChevronRight v-if="page === item.id" :size="14" class="nav-chevron" /></a></nav><div class="sidebar-bottom"><div class="local-service"><span class="status-dot" /><strong>本地服务已连接</strong><span class="small muted">v{{ status.version }}</span></div><p>密钥在本地加密保存<br />每次测试都由你确认开始</p><button class="sidebar-help" @click="navigate('profiles')"><ShieldCheck :size="15" />管理你的连接<ArrowUpRight :size="14" /></button></div></aside>
     <div class="workspace"><header class="topbar"><div class="breadcrumb"><span>工作空间</span><ChevronRight :size="14" /><strong>{{ pageName }}</strong><template v-if="runId"><ChevronRight :size="14" /><span>检测结果</span></template></div><div class="topbar-actions"><span class="unlock-status"><span class="status-dot" />保险箱已解锁</span><button class="button small-button lock-button" :disabled="locking" @click="lockOpen = true"><LockKeyhole :size="14" />锁定</button><span class="topbar-divider" /><button class="icon-button" :aria-label="theme === 'light' ? '切换到深色主题' : '切换到浅色主题'" @click="toggleTheme"><Moon v-if="theme === 'light'" :size="18" /><Sun v-else :size="18" /></button></div></header>
-       <main id="main-content" tabindex="-1" class="main-content"><div v-if="workspaceError" class="alert error workspace-alert" role="alert"><CircleAlert :size="17" /><span>{{ workspaceError }}</span><button class="text-button push-right" @click="loadWorkspace">重新加载</button></div><RunBuilder v-show="page === 'start'" :profiles="profiles" :catalog="catalog" :loading="workspaceLoading" @manage-keys="navigate('profiles')" @started="openRun" @retry="loadWorkspace" @catalog-changed="loadWorkspace" @models-changed="loadProfiles" @notify="notify" /><HistoryView v-if="page === 'history' && !runId" @open="openRun" @start="navigate('start')" /><RunResults v-if="page === 'history' && runId" :id="runId" :key="runId" :catalog="catalog" :profiles="profiles" @back="navigate('history')" @notify="notify" @schedule="scheduleFromRun" @started="openRun" @open-run="openRun" /><ProfilesView v-if="page === 'profiles'" :profiles="profiles" @changed="loadProfiles" @notify="notify" @start="navigate('start')" /><FingerprintsView v-if="page === 'fingerprints'" @notify="notify" @open-settings="navigate('settings')" /><SchedulesView v-if="page === 'schedules'" :profiles="profiles" :source-run-id="scheduleSourceRunId" @open-run="openRun" @notify="notify" @source-consumed="scheduleSourceRunId = ''" /><SettingsView v-if="page === 'settings'" @locked="expire" @settings-saved="settingsSaved" @catalog-changed="loadWorkspace" @port-changed="onPortChanged" @quit="onQuit" @notify="notify" /></main>
+       <main id="main-content" tabindex="-1" class="main-content"><div v-if="workspaceError" class="alert error workspace-alert" role="alert"><CircleAlert :size="17" /><span>{{ workspaceError }}</span><button class="text-button push-right" @click="loadWorkspace">重新加载</button></div><DashboardView v-if="page === 'overview'" :profiles="profiles" :catalog="catalog" :version="status.version" @start="navigate('start')" @profiles="navigate('profiles')" @fingerprints="navigate('fingerprints')" @schedules="navigate('schedules')" @open-run="openRun" /><RunBuilder v-show="page === 'start'" :profiles="profiles" :catalog="catalog" :loading="workspaceLoading" @manage-keys="navigate('profiles')" @started="openRun" @retry="loadWorkspace" @catalog-changed="loadWorkspace" @models-changed="loadProfiles" @notify="notify" /><HistoryView v-if="page === 'history' && !runId" @open="openRun" @start="navigate('start')" /><RunResults v-if="page === 'history' && runId" :id="runId" :key="runId" :catalog="catalog" :profiles="profiles" @back="navigate('history')" @notify="notify" @schedule="scheduleFromRun" @started="openRun" @open-run="openRun" /><ProfilesView v-if="page === 'profiles'" :profiles="profiles" @changed="loadProfiles" @notify="notify" @start="navigate('start')" /><FingerprintsView v-if="page === 'fingerprints'" @notify="notify" @open-settings="navigate('settings')" /><SchedulesView v-if="page === 'schedules'" :profiles="profiles" :source-run-id="scheduleSourceRunId" @open-run="openRun" @notify="notify" @source-consumed="scheduleSourceRunId = ''" /><SettingsView v-if="page === 'settings'" :accent="accent" @accent-changed="changeAccent" @locked="expire" @settings-saved="settingsSaved" @catalog-changed="loadWorkspace" @port-changed="onPortChanged" @quit="onQuit" @notify="notify" /></main>
       <footer class="workspace-footer"><span>模型检测 <span class="dot-separator">/</span> 看能力，也看证据</span><span><ShieldCheck :size="12" />本地优先 · 非 IQ 诊断</span></footer>
     </div>
   </div>

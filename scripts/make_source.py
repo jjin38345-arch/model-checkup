@@ -11,7 +11,7 @@ VERSION = tomllib.loads((ROOT / "backend" / "pyproject.toml").read_text(encoding
 DESTINATION = RELEASE / f"ModelCheckup-{VERSION}-source.zip"
 
 paths = [ROOT / name for name in (
-    "README.md", "CHANGELOG.md", "LICENSE", ".dockerignore", ".gitignore", ".env.example", "Dockerfile", "compose.yml", "native.spec",
+    "README.md", "CHANGELOG.md", "LICENSE", ".dockerignore", ".gitignore", ".env.example", "Dockerfile", "compose.yml", "native.spec", "frontend/public/boot-theme.js",
     "backend/native_launcher.py", "backend/pyproject.toml", "backend/constraints.txt",
     "frontend/index.html", "frontend/package.json", "frontend/package-lock.json", "frontend/tsconfig.json", "frontend/vite.config.ts",
     "packs/build_packs.py", "packs/core.json", "packs/specialized.json", "backend/vendor/modeltrace/LICENSE",

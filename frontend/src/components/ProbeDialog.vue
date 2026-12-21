@@ -142,7 +142,7 @@ onMounted(applyCache)
 .probe-card { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-subtle); }
 .probe-card > div { display: grid; gap: 2px; min-width: 0; flex: 1; }
 .probe-card .small { overflow-wrap: anywhere; }
-.probe-icon { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 9px; background: var(--primary); color: #fff; flex: 0 0 auto; }
+.probe-icon { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 9px; background: var(--primary); color: var(--on-primary); flex: 0 0 auto; }
 .probe-terminal { margin-top: 14px; min-height: 140px; max-height: 300px; overflow-y: auto; padding: 14px 16px; border-radius: 10px; background: #111827; color: #d1d5db; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: calc(12.5px * var(--font-scale, 1)); line-height: 1.75; }
 .probe-terminal .line { display: flex; align-items: center; gap: 6px; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .probe-terminal .info { color: #60a5fa; }
