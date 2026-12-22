@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Check, ChevronDown, Clock3, LoaderCircle, ShieldCheck } from 'lucide-vue-next'
+import { Clock3, LoaderCircle, ShieldCheck } from 'lucide-vue-next'
 import type { Profile, Schedule, ScheduleCreate, ScheduleKind, SchedulePatch } from '../types'
 import { api } from '../api'
 import { errorMessage } from '../utils'
 import ModalDialog from './ModalDialog.vue'
+import ModelCombobox from './ModelCombobox.vue'
 
 const props = withDefaults(defineProps<{
   profiles?: Profile[]
@@ -23,17 +24,6 @@ const model = ref('')
 const busy = ref(false)
 const error = ref('')
 const profileModels = computed(() => currentProfile.value?.model_cache?.models || [])
-const listOpen = ref(false)
-const typing = ref(false)
-const combo = ref<HTMLElement>()
-const shownModels = computed(() => {
-  const q = model.value.trim().toLowerCase()
-  return typing.value && q ? profileModels.value.filter(item => item.toLowerCase().includes(q)) : profileModels.value
-})
-function openList() { if (!busy.value && !editing.value) { typing.value = false; listOpen.value = true } }
-function onType() { typing.value = true; listOpen.value = true }
-function pickModel(item: string) { model.value = item; listOpen.value = false; typing.value = false }
-function onFocusOut(event: FocusEvent) { if (!combo.value?.contains(event.relatedTarget as Node)) listOpen.value = false }
 const effortCount = computed(() => { const config = props.schedule?.config; return config ? config.models.length * config.case_ids.length * config.repeats : 0 })
 const currentProfile = computed(() => props.profiles.find(profile => profile.id === profileId.value))
 const sourceId = computed(() => props.sourceRunId || props.schedule?.source_run_id || '')
@@ -117,13 +107,7 @@ async function save() {
         <label for="schedule-profile">探活密钥</label>
         <select id="schedule-profile" v-model="profileId" :disabled="busy || editing"><option value="" disabled>选择一把密钥</option><option v-for="profile in profiles" :key="profile.id" :value="profile.id">{{ profile.name }} · {{ profile.protocol }}</option></select>
         <label for="schedule-model">探活模型</label>
-        <div ref="combo" class="model-combo schedule-model-combo" @focusout="onFocusOut">
-          <input id="schedule-model" v-model="model" class="mono" autocomplete="off" spellcheck="false" placeholder="从列表选择，或直接输入模型名" role="combobox" :aria-expanded="listOpen" :disabled="busy || editing" @click="openList" @input="onType" @keydown.esc="listOpen = false" />
-          <button type="button" class="combo-toggle" tabindex="-1" aria-label="展开模型列表" :disabled="busy || editing" @mousedown.prevent @click="listOpen ? (listOpen = false) : openList()"><ChevronDown :size="16" /></button>
-          <ul v-if="listOpen && shownModels.length" class="combo-list" role="listbox">
-            <li v-for="item in shownModels" :key="item" role="option" :aria-selected="item === model" tabindex="-1" :class="{ selected: item === model }" @mousedown.prevent @click="pickModel(item)"><span class="mono">{{ item }}</span><Check v-if="item === model" :size="14" /></li>
-          </ul>
-        </div>
+        <ModelCombobox v-model="model" :options="profileModels" list-id="schedule-model" :disabled="busy || editing" :allow-typing="!editing" />
         <p v-if="editing" class="field-hint">探活密钥和模型在计划创建后不可修改；如需更换，请新建一个计划并删除旧计划。</p>
         <p v-else-if="currentProfile && !currentProfile.model_cache" class="field-hint">该密钥尚未获取模型列表，可以直接填写模型 ID。</p>
       </template>
@@ -137,13 +121,6 @@ async function save() {
 
 <style scoped>
 .schedule-form { gap: 12px; }
-.model-combo { position: relative; flex: 1; min-width: 0; }
-.model-combo input { width: 100%; padding-right: 34px; }
-.combo-toggle { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: inline-flex; padding: 4px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
-.combo-list { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); max-height: 260px; overflow-y: auto; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: 0 10px 28px rgb(0 0 0 / .14); }
-.combo-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: 6px; cursor: pointer; font-size: calc(13px * var(--font-scale, 1)); overflow-wrap: anywhere; }
-.combo-list li:hover, .combo-list li.selected { background: var(--primary-soft); color: var(--primary-text); }
-.schedule-model-combo { width: 100%; }
 .schedule-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .schedule-source { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-subtle); }
 .schedule-source .mono { overflow-wrap: anywhere; }

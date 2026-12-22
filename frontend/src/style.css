@@ -685,3 +685,50 @@ tbody tr:hover .table-name { color: var(--primary-text); }
 @media (prefers-reduced-motion: reduce) { tbody tr:hover .small-icon, .settings-grid .panel:hover, .schedule-list .panel:hover, .fingerprint-current:hover, .update-check:hover, .version-panel:hover, .fingerprint-current:hover .fingerprint-emblem, .history-stats > div:hover, .pack-list li:hover, .update-check:hover > svg { transform: none !important; } }
 @media (prefers-reduced-motion: reduce) { .common-grid .common-test:hover, .common-grid .common-test:hover::after { transform: none !important; } }
 @media (prefers-reduced-motion: reduce) { .hero-sheen, .dashboard-hero::before { animation-name: none !important; } }
+
+/* 0.6.2：模型候选是独立 Teleport 浮层，不受 dialog 裁剪和 sticky 页脚挤压。
+   top-layer Popover 的 UA 规则含 inset:0/margin:auto/overflow:auto，必须显式复位；
+   inset 与 margin 用 !important 是因为 Popover 的 UA !important 声明会覆盖普通作者声明。 */
+.model-combobox-list {
+  position: fixed;
+  z-index: 1200;
+  inset: auto !important;
+  margin: 0 !important;
+  top: var(--combo-top) !important;
+  bottom: var(--combo-bottom) !important;
+  left: var(--combo-left) !important;
+  right: auto !important;
+  width: var(--combo-width);
+  max-height: var(--combo-max-height, min(18rem, calc(100dvh - 24px)));
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 16px 38px color-mix(in srgb, var(--text) 18%, transparent);
+}
+.model-combobox-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: calc(13px * var(--font-scale, 1));
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.model-combobox-list li:hover,
+.model-combobox-list li.active {
+  background: var(--surface-subtle);
+}
+.model-combobox-list li.selected {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { AlertCircle, ArrowDownToLine, CheckCircle2, Fingerprint, LoaderCircle, RefreshCw, Repeat2, Trash2 } from 'lucide-vue-next'
+import { AlertCircle, ArrowDownToLine, CheckCircle2, Database, Fingerprint, LoaderCircle, RefreshCw, Repeat2, Trash2 } from 'lucide-vue-next'
 import type { DubiasCheck, FingerprintEngineId, FingerprintStatus } from '../types'
 import { api } from '../api'
 import { dateTime, errorMessage, number } from '../utils'
 import ModalDialog from './ModalDialog.vue'
+import ModelCoverage from './ModelCoverage.vue'
 
 // Dubias 指纹库：程序内置一份；在线更新只下载数据（bundle.json + 检测器），校验并自检通过后才启用。
 const props = defineProps<{ engine?: FingerprintEngineId }>()
@@ -92,7 +93,8 @@ onMounted(load)
           </tr>
         </tbody></table></div>
       </section>
-      <p class="small muted note">{{ data.note }}</p>
+      <details class="panel library-details dubias-coverage"><summary><span class="coverage-title"><Database :size="16" />模型覆盖与判读边界 <span class="count">{{ data.coverage.length }}</span></span></summary><div class="section-body"><p class="small muted">相似度仅用于库内比较，不是真伪概率；覆盖或证据不足时应保留未知结论。家族徽标显示整库计数，下方名单只做展示分组。</p><ModelCoverage :models="data.coverage" /></div></details>
+      <p class="small muted note dubias-interpretation">{{ data.note }}</p>
     </template>
     <ModalDialog v-if="confirmation" :title="confirmation === 'update' ? '确认安装 Dubias 数据' : confirmation === 'activate' ? '确认切换版本' : '删除指纹版本？'" :busy="busy" @close="close">
       <template v-if="confirmation === 'update'"><p>从 jsDelivr 及其国内镜像下载最新数据（约 5 MB），校验 SHA-256 并离线自检后才启用；失败时保留当前版本。</p><p class="field-hint">只更新数据，不下载或执行任何代码。</p></template>
@@ -112,5 +114,14 @@ onMounted(load)
 .chip { padding: 3px 9px; border: 1px solid var(--border); border-radius: 999px; font-size: calc(11px * var(--font-scale, 1)); }
 .chip small { color: var(--muted); }
 .row-actions { display: flex; gap: 6px; justify-content: flex-end; }
-.note { margin: 0; }
+.dubias-coverage { border: 1px solid var(--border); border-radius: 14px; background: var(--surface); padding: 0; }
+.dubias-coverage > summary { display: flex; align-items: center; gap: 9px; padding: 16px 20px; font-size: calc(12px * var(--font-scale, 1)); cursor: pointer; list-style: none; }
+.dubias-coverage > summary::-webkit-details-marker { display: none; }
+.dubias-coverage > summary:hover { background: var(--primary-soft); border-radius: 14px; }
+.dubias-coverage > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.dubias-coverage[open] > summary { border-bottom: 1px solid var(--border); border-radius: 14px 14px 0 0; }
+.coverage-title { display: inline-flex; align-items: center; gap: 9px; }
+.dubias-coverage .section-body { padding: 16px 20px; }
+.dubias-interpretation { padding: 0 4px; }
+@media (max-width: 560px) { .dubias-coverage > summary { padding: 14px 16px; } .dubias-coverage .section-body { padding: 14px 16px; } }
 </style>

@@ -7,6 +7,7 @@ import { dateTime, errorMessage, number } from '../utils'
 import DubiasLibrary from './DubiasLibrary.vue'
 import FingerprintEngineChooser from './FingerprintEngineChooser.vue'
 import ModalDialog from './ModalDialog.vue'
+import ModelCoverage from './ModelCoverage.vue'
 
 const emit = defineEmits<{ notify: [message: string]; openSettings: [] }>()
 const data = ref<FingerprintStatus | null>(null)
@@ -133,7 +134,7 @@ onMounted(load)
           </tr><tr v-if="!data.versions.length"><td colspan="3" class="empty-line">暂无本地版本，可离线导入或手动检查更新。</td></tr>
         </tbody></table></div>
       </section>
-      <details class="panel library-details"><summary><Database :size="16" />模型覆盖与判读边界 <span class="count">{{ data.coverage.length }}</span></summary><div class="section-body"><p class="small muted">相似度不是真伪概率，不能单独证明模型身份。覆盖或证据不足时应保留未知结论。</p><div class="coverage-list"><span v-for="model in data.coverage" :key="model" class="badge neutral mono">{{ model }}</span><span v-if="!data.coverage.length" class="small muted">未提供覆盖列表。</span></div><p v-if="data.note" class="field-hint">{{ data.note }}</p></div></details>
+      <details class="panel library-details"><summary><Database :size="16" />模型覆盖与判读边界 <span class="count">{{ data.coverage.length }}</span></summary><div class="section-body"><p class="small muted">相似度不是真伪概率，不能单独证明模型身份。覆盖或证据不足时应保留未知结论。</p><ModelCoverage :models="data.coverage" :note="data.note" /></div></details>
     </template>
     <details class="panel library-details"><summary>高级：指定提交安装</summary><div class="section-body"><label for="fingerprint-commit">GitHub 提交编号</label><div class="input-action"><input id="fingerprint-commit" v-model="commitInput" class="mono" placeholder="40 位十六进制 commit" maxlength="40" spellcheck="false" :disabled="busy || checking" /><button class="button" :disabled="!validCommit || busy || checking || loading" @click="confirmUpdate(commitInput.trim())">安装此提交…</button></div><p class="field-hint">仅从已配置的数据源安装，不接受任意 URL；验证失败保留旧版。</p><p v-if="commitInput && !validCommit" class="field-error">请输入完整的 40 位十六进制提交编号。</p></div></details>
     <ModalDialog v-if="confirmation" :title="confirmation === 'update' ? '确认安装指纹数据' : confirmation === 'activate' ? '确认切换版本' : confirmation === 'delete' ? '删除指纹版本？' : '确认离线导入'" :busy="busy" @close="closeConfirmation">
