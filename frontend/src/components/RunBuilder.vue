@@ -307,12 +307,14 @@ onMounted(async () => { try { effortLevels.value = await api.effortLevels() } ca
 .edited-tag { border-color: var(--warning); color: var(--warning); }
 .model-fetched { margin: 0 0 8px; }
 .push-left { margin-right: auto; }
-.common-tests { margin-bottom: 20px; }
+.common-tests { margin-bottom: 20px; overflow: hidden; box-shadow: 0 10px 26px color-mix(in srgb, var(--primary) 6%, transparent); }
 .common-tests .panel-heading { flex-wrap: wrap; }
 .common-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 16px 20px 20px; }
-.common-grid .common-test { border: 1px solid var(--border); border-radius: 7px; padding: 13px; }
-.common-grid .common-test:hover { border-color: var(--border-strong); }
-.common-grid .common-test.selected { background: var(--selected); border-color: var(--primary); }
+.common-grid .common-test { position: relative; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; padding: 15px; background: linear-gradient(145deg, var(--surface) 58%, var(--primary-soft) 160%); transition: transform .22s cubic-bezier(.2,.75,.25,1), border-color .22s, box-shadow .22s, background .22s; }
+.common-grid .common-test::after { content: ''; position: absolute; width: 110px; height: 110px; right: -58px; top: -58px; border-radius: 50%; background: color-mix(in srgb, var(--primary) 10%, transparent); opacity: 0; transform: scale(.75); transition: opacity .22s, transform .35s; pointer-events: none; }
+.common-grid .common-test:hover { transform: translateY(-4px); border-color: color-mix(in srgb, var(--primary) 38%, var(--border)); box-shadow: 0 13px 24px color-mix(in srgb, var(--primary) 12%, transparent), 0 0 0 3px color-mix(in srgb, var(--primary) 6%, transparent); }
+.common-grid .common-test:hover::after { opacity: 1; transform: scale(1.1); }
+.common-grid .common-test.selected { background: linear-gradient(145deg, var(--selected), var(--primary-soft)); border-color: var(--primary); box-shadow: 0 7px 18px color-mix(in srgb, var(--primary) 13%, transparent); }
 .common-test > span { min-width: 0; }
 .common-title { display: block; font-weight: 600; }
 .common-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }

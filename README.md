@@ -68,7 +68,7 @@
 
 ## 截图
 
-**配色主题**：在设置中选择配色，五套主题各有浅色与深色外观
+**配色主题**：在设置中选择配色，五套主题各有浅色与深色外观，每套都带主题色环境光与卡片动态反馈
 
 ![设置页的配色主题：暖樱、海盐、松林、暮紫、琥珀](docs/images/themes.png)
 
@@ -82,7 +82,7 @@
 
 **检测结果**：逐题结果、动画作品直接播放、专用检测结论、Dubias 指纹候选与逐样本诊断
 
-<p align="center"><img src="docs/images/report.png" alt="检测结果：鹈鹕动画、糖果题、gpt-6.3-astra专用检测、Dubias 行为指纹" width="560"></p>
+<p align="center"><img src="docs/images/report.png" alt="检测结果：鹈鹕动画、糖果题、专用检测、Dubias 行为指纹；连接和标识已脱敏" width="560"></p>
 
 ## 赞助
 
