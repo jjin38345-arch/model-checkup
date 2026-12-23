@@ -38,7 +38,8 @@ with ZipFile(archive, "w", ZIP_DEFLATED, compresslevel=9) as output:
 with ZipFile(archive) as package:
     assert package.testzip() is None
     names = set(package.namelist())
-    assert {"frontend/src/components/SettingsView.vue", "backend/app/native.py", "native.spec", "scripts/build_windows.cmd",
+    assert {"frontend/src/components/SettingsView.vue", "backend/app/native.py", "backend/app/backup.py", "backend/app/diagnostics.py",
+            "scripts/sign_windows.py", "scripts/version_check.py", "native.spec", "scripts/build_windows.cmd",
             "backend/app/dubias_store.py", "backend/vendor/dubias/data/shared_detector.bin"} <= names
 os.replace(archive, DESTINATION)
 with DESTINATION.open("rb") as handle:

@@ -67,6 +67,7 @@ def build_frontend(npm):
         shutil.copytree(source, target, ignore=lambda folder, names: top_level_skip & set(names) if Path(folder) == source else set())
         print(f"前端构建目录：{target}", flush=True)
         # 工作区内临时副本用 Vite 原生配置加载器，绕开 Windows 下 esbuild 读取上级目录的权限问题。
+        subprocess.run([npm, "exec", "--", "vitest", "run", "--configLoader", "native"], cwd=target, check=True)
         subprocess.run([npm, "exec", "--", "vue-tsc", "-b"], cwd=target, check=True)
         subprocess.run([npm, "exec", "--", "vite", "build", "--configLoader", "native"], cwd=target, check=True)
         built = target / "dist"
@@ -84,20 +85,8 @@ def build_frontend(npm):
 
 
 def check_versions():
-    """发布前确认各处版本号一致：pyproject、状态接口、compose 镜像、前端 package.json 与 package-lock.json。"""
-    import json, re
-    version = tomllib.loads((ROOT / "backend" / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
-    lock = json.loads((ROOT / "frontend" / "package-lock.json").read_text(encoding="utf-8"))
-    found = {
-        "backend/app/main.py": re.search(r'"version": "([^"]+)"', (ROOT / "backend" / "app" / "main.py").read_text(encoding="utf-8")).group(1),
-        "compose.yml": re.search(r"image: local/model-bench:(\S+)", (ROOT / "compose.yml").read_text(encoding="utf-8")).group(1),
-        "frontend/package.json": json.loads((ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))["version"],
-        "frontend/package-lock.json": lock.get("version"),
-        "frontend/package-lock.json (packages[''])": (lock.get("packages") or {}).get("", {}).get("version"),
-    }
-    wrong = {k: v for k, v in found.items() if v != version}
-    if wrong:
-        raise SystemExit(f"版本号不一致（pyproject 为 {version}）：{wrong}")
+    from version_check import check_versions as check_project_versions
+    version = check_project_versions(ROOT)
     print(f"版本号一致：{version}", flush=True)
 
 
@@ -107,6 +96,11 @@ def main():
     npm = shutil.which("npm.cmd")
     if not npm:
         raise SystemExit("未找到 npm.cmd。请安装 Node.js 并执行 npm --prefix frontend ci。")
+    temp_root = ROOT / ".tmp"
+    temp_root.mkdir(exist_ok=True)
+    os.environ["TMP"] = os.environ["TEMP"] = str(temp_root)
+    os.environ["npm_config_cache"] = str(temp_root / "npm-cache")
+    os.environ["PYINSTALLER_CONFIG_DIR"] = str(temp_root / "pyinstaller")
     check_versions()
     project = tomllib.loads((ROOT / "backend" / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     destination = RELEASE / f"ModelCheckup-{project['version']}-windows-x64.zip"
@@ -122,6 +116,8 @@ def main():
         for name in ("README.md", "LICENSE"):
             shutil.copy2(ROOT / name, bundle / name)
         copy_licenses(bundle, project["dependencies"])
+        from sign_windows import sign_and_verify
+        signed = sign_and_verify(bundle / "ModelCheckup.exe")
         archive = build / destination.name
         with ZipFile(archive, "w", ZIP_DEFLATED, compresslevel=6) as output:
             for path in sorted(bundle.rglob("*")):
@@ -130,7 +126,7 @@ def main():
         with archive.open("rb") as handle:
             checksum = hashlib.file_digest(handle, "sha256").hexdigest()
         os.replace(archive, destination)
-    print(f"{destination}\nSHA-256 {checksum}")
+    print(f"{destination}\nSHA-256 {checksum}\nAuthenticode {'signed and verified' if signed else 'unsigned (no certificate configured)'}")
 
 
 if __name__ == "__main__":

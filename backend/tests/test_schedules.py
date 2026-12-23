@@ -6,7 +6,7 @@ import pytest
 
 from app.gateway import GatewayError
 from app.runner import RunConfig
-from app.schedules import ScheduleCreateBody, ScheduleService, ScheduleUpdateBody
+from app.schedules import ScheduleConfirmation, ScheduleCreateBody, ScheduleService, ScheduleUpdateBody
 from app.storage import Storage
 from app.vault import Vault
 
@@ -70,9 +70,24 @@ def probe_body(profile_id, **changes):
     values.update(changes)
     return ScheduleCreateBody(**values)
 
+def create(service, body, session):
+    if body.enabled:
+        preview = service.preview_create(body, session)
+        body.confirmation = ScheduleConfirmation(**{**preview["confirmation"], "accepted": True})
+    return service.create(body, session)
+
+
+async def update(service, schedule_id, body):
+    session = service.vault.active_session()
+    if body.enabled or (body.interval_minutes is not None and service.storage.schedule(schedule_id)["enabled"]):
+        preview = service.preview_update(schedule_id, body, session)
+        body.confirmation = ScheduleConfirmation(**{**preview["confirmation"], "accepted": True})
+    return await service.update(schedule_id, body, session)
+
+
 def test_disabled_default_interval_validation_and_no_key_persisted(env):
     storage, vault, session, profile, gateway, runner, clock, service = env
-    plan = service.create(probe_body(profile['id'], max_results=50), session)
+    plan = create(service,probe_body(profile['id'], max_results=50), session)
     assert plan['enabled'] is False and plan['next_run_at'] is None
     assert plan['interval_minutes'] == 60 and plan['max_results'] == 50
     assert KEY not in storage.connection.execute('SELECT document FROM schedules').fetchone()[0]
@@ -83,7 +98,7 @@ def test_disabled_default_interval_validation_and_no_key_persisted(env):
 
 async def test_enabled_probe_runs_once_and_reschedules_before_request(env):
     storage, vault, session, profile, gateway, runner, clock, service = env
-    plan = service.create(probe_body(profile['id'], interval_minutes=15, enabled=True), session)
+    plan = create(service,probe_body(profile['id'], interval_minutes=15, enabled=True), session)
     service.start()
     clock.advance(60)
     try:
@@ -115,7 +130,7 @@ async def test_enabled_probe_runs_once_and_reschedules_before_request(env):
 
 async def test_missed_offline_and_locked_do_not_catch_up(env):
     storage, vault, session, profile, gateway, runner, clock, service = env
-    plan = service.create(probe_body(profile['id'], interval_minutes=5, enabled=True), session)
+    plan = create(service,probe_body(profile['id'], interval_minutes=5, enabled=True), session)
     doc = storage.schedule(plan['id']); doc['next_run_at'] = (clock() - timedelta(hours=3)).isoformat(); doc['_rev'] += 1; storage.save_schedule(doc, doc['_rev'] - 1)
     service.start()
     try:
@@ -126,8 +141,8 @@ async def test_missed_offline_and_locked_do_not_catch_up(env):
         clock.advance(5); await service.tick()
         assert gateway.calls == []
         assert service.results(plan['id'])[0]['status'] == 'skipped_offline'
-        await service.update(plan['id'], ScheduleUpdateBody(enabled=False))
-        await service.update(plan['id'], ScheduleUpdateBody(enabled=True))
+        await update(service,plan['id'], ScheduleUpdateBody(enabled=False))
+        await update(service,plan['id'], ScheduleUpdateBody(enabled=True))
         vault.lock(session); clock.advance(5); await service.tick()
         assert gateway.calls == [] and service.results(plan['id'])[0]['status'] == 'skipped_locked'
         assert vault.active_session() is None
@@ -136,7 +151,7 @@ async def test_missed_offline_and_locked_do_not_catch_up(env):
 async def test_no_overlap_or_burst_after_long_probe(env):
     storage, vault, session, profile, gateway, runner, clock, service = env
     gateway.delay = 0.2
-    plan = service.create(probe_body(profile['id'], interval_minutes=5, enabled=True), session)
+    plan = create(service,probe_body(profile['id'], interval_minutes=5, enabled=True), session)
     service.start()
     clock.advance(60)
     try:
@@ -158,7 +173,7 @@ async def test_no_overlap_or_burst_after_long_probe(env):
 async def test_lock_cancels_running_probe(env):
     storage, vault, session, profile, gateway, runner, clock, service = env
     gateway.delay = 5
-    plan = service.create(probe_body(profile['id'], enabled=True), session)
+    plan = create(service,probe_body(profile['id'], enabled=True), session)
     service.start()
     clock.advance(60)
     try:
@@ -176,7 +191,7 @@ async def test_run_copies_config_keeps_source_and_limits_history(env):
     storage, vault, session, profile, gateway, runner, clock, service = env
     storage.save_run({'id': 'original', 'status': 'completed', 'results': [{'answer': 'preserve'}]})
     original = copy.deepcopy(storage.run('original'))
-    plan = service.create(ScheduleCreateBody(name='重测', kind='run', interval_minutes=60, source_run_id='original', enabled=True, max_results=2), session)
+    plan = create(service,ScheduleCreateBody(name='重测', kind='run', interval_minutes=60, source_run_id='original', enabled=True, max_results=2), session)
     service.start()
     clock.advance(60)
     try:
@@ -187,7 +202,8 @@ async def test_run_copies_config_keeps_source_and_limits_history(env):
         config, owner, source, schedule_id = runner.calls[0]
         assert owner == session.token_hash and source == 'original' and schedule_id == plan['id']
         assert storage.run('original') == original
-        assert service.results(plan['id'])[0]['status'] == 'passed'
+        assert service.results(plan['id'])[0]['status'] == 'completed'
+        assert service.results(plan['id'])[0]['result_counts'] == {'unknown': 1}
         for _ in range(3):
             clock.advance(60); await service.tick()
             for _ in range(50):
@@ -199,30 +215,33 @@ async def test_run_copies_config_keeps_source_and_limits_history(env):
 async def test_pause_and_delete_cancel_run_but_keep_report(env):
     storage, vault, session, profile, gateway, runner, clock, service = env
     gateway.delay = 5
-    plan = service.create(ScheduleCreateBody(name='重测', kind='run', interval_minutes=60, source_run_id='missing', enabled=True), session)
+    plan = create(service,ScheduleCreateBody(name='重测', kind='run', interval_minutes=60, source_run_id='missing', enabled=True), session)
     service.start()
     clock.advance(60)
     try:
         for _ in range(50):
             await asyncio.sleep(0.01)
             if service.busy(): break
-        paused = await service.update(plan['id'], ScheduleUpdateBody(enabled=False))
+        paused = await update(service,plan['id'], ScheduleUpdateBody(enabled=False))
         assert not paused['enabled'] and paused['next_run_at'] is None
         assert service.results(plan['id'])[0]['status'] == 'cancelled' and len(storage.runs()) == 1
-        await service.update(plan['id'], ScheduleUpdateBody(enabled=True))
+        await update(service,plan['id'], ScheduleUpdateBody(enabled=True))
         clock.advance(60)
         for _ in range(50):
             await asyncio.sleep(0.01)
             if service.busy(): break
         await service.delete(plan['id'])
-        assert storage.schedule(plan['id']) is None and len(storage.runs()) == 2
-        assert len(storage.runs()[0]['results']) == 0
+        archived = storage.schedule(plan['id'])
+        assert archived['deleted_at'] and not archived['enabled'] and archived['next_run_at'] is None
+        assert service.results(plan['id'])[0]['status'] == 'cancelled'
+        assert len(storage.runs()) == 2
+        assert storage.runs()[0]['results'] == []
     finally: await service.shutdown()
 
 async def test_probe_failure_bounded_redacted_and_rescheduled(env):
     storage, vault, session, profile, gateway, runner, clock, service = env
     gateway.error = GatewayError('upstream', retryable=True, detail=f'upstream refused {KEY}')
-    plan = service.create(probe_body(profile['id'], enabled=True), session)
+    plan = create(service,probe_body(profile['id'], enabled=True), session)
     service.start()
     clock.advance(60)
     try:
@@ -239,11 +258,11 @@ async def test_probe_failure_bounded_redacted_and_rescheduled(env):
 def test_in_use_checks_probe_and_run_config_profiles(env):
     storage, vault, session, profile, gateway, runner, clock, service = env
     assert service.in_use(profile["id"]) is False
-    probe = service.create(probe_body(profile["id"]), session)
+    probe = create(service,probe_body(profile["id"]), session)
     assert service.in_use(profile["id"]) is True
     service.storage.delete_schedule(probe["id"])
     assert service.in_use(profile["id"]) is False
-    service.create(ScheduleCreateBody(name="重测", kind="run", interval_minutes=60, source_run_id="old"), session)
+    create(service,ScheduleCreateBody(name="重测", kind="run", interval_minutes=60, source_run_id="old"), session)
     assert service.in_use(profile["id"]) is True
 
 
@@ -251,15 +270,15 @@ async def test_enabled_run_creation_rejects_over_budget_config(env):
     storage, vault, session, profile, gateway, runner, clock, service = env
     runner.preview = lambda config: (_ for _ in ()).throw(ValueError("单轮最多 240 次预计请求"))
     with pytest.raises(ValueError, match="240"):
-        service.create(ScheduleCreateBody(name="重测", kind="run", interval_minutes=60, source_run_id="old", enabled=True), session)
+        create(service,ScheduleCreateBody(name="重测", kind="run", interval_minutes=60, source_run_id="old", enabled=True), session)
     assert service.list() == []
-    plan = service.create(ScheduleCreateBody(name="重测", kind="run", interval_minutes=60, source_run_id="old"), session)
+    plan = create(service,ScheduleCreateBody(name="重测", kind="run", interval_minutes=60, source_run_id="old"), session)
     assert plan["enabled"] is False and plan["next_run_at"] is None
 
 
 async def test_manual_probe_counts_as_busy_and_due_schedule_skips(env):
     storage, vault, session, profile, gateway, runner, clock, service = env
-    plan = service.create(probe_body(profile['id'], enabled=True), session)
+    plan = create(service,probe_body(profile['id'], enabled=True), session)
     service.start()
     clock.advance(60)
     service.begin_manual_probe()
@@ -286,7 +305,7 @@ async def test_manual_probe_counts_as_busy_and_due_schedule_skips(env):
 async def test_rename_and_increased_history_do_not_cancel_running_plan(env):
     storage, vault, session, profile, gateway, runner, clock, service = env
     gateway.delay = 5
-    plan = service.create(probe_body(profile['id'], max_results=50, enabled=True), session)
+    plan = create(service,probe_body(profile['id'], max_results=50, enabled=True), session)
     service.start()
     clock.advance(60)
     try:
@@ -294,9 +313,9 @@ async def test_rename_and_increased_history_do_not_cancel_running_plan(env):
             await asyncio.sleep(0.01)
             if gateway.calls: break
         assert gateway.calls and service.busy()
-        renamed = await service.update(plan['id'], ScheduleUpdateBody(name='新名字'))
+        renamed = await update(service,plan['id'], ScheduleUpdateBody(name='新名字'))
         assert renamed['name'] == '新名字' and service.busy()
-        expanded = await service.update(plan['id'], ScheduleUpdateBody(max_results=60))
+        expanded = await update(service,plan['id'], ScheduleUpdateBody(max_results=60))
         assert expanded['max_results'] == 60 and service.busy()
         for _ in range(80):
             await asyncio.sleep(0.1)
@@ -322,7 +341,7 @@ def test_busy_safe_outside_running_event_loop(env):
 def test_update_cas_conflict_is_not_reported_as_missing(env, monkeypatch):
     """CAS 连续失败时提示冲突/稍后重试，不能误报“定时计划不存在”。"""
     storage, vault, session, profile, gateway, runner, clock, service = env
-    plan = service.create(probe_body(profile['id']), session)
+    plan = create(service,probe_body(profile['id']), session)
     calls = {"n": 0}
     original = storage.save_schedule
 
@@ -335,3 +354,56 @@ def test_update_cas_conflict_is_not_reported_as_missing(env, monkeypatch):
         asyncio.run(service.update(plan['id'], ScheduleUpdateBody(name="新名字")))
     assert calls["n"] == 8 and storage.schedule(plan['id'])["name"] == plan["name"]
     monkeypatch.setattr(storage, "save_schedule", original)
+
+
+def test_enabled_plan_requires_explicit_matching_confirmation(env):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    body = probe_body(profile["id"], enabled=True)
+    with pytest.raises(ValueError, match="明确确认"):
+        service.create(body, session)
+    preview = service.preview_create(body, session)
+    body.confirmation = ScheduleConfirmation(**preview["confirmation"])
+    with pytest.raises(ValueError, match="明确确认"):
+        service.create(body, session)
+    body.confirmation = ScheduleConfirmation(**{**preview["confirmation"], "accepted": True, "worst_requests": 2})
+    with pytest.raises(ValueError, match="重新预览"):
+        service.create(body, session)
+    assert service.list() == [] and gateway.calls == []
+
+
+async def test_interval_change_while_enabled_requires_fresh_confirmation(env):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    plan = create(service, probe_body(profile["id"], enabled=True), session)
+    with pytest.raises(ValueError, match="明确确认"):
+        await service.update(plan["id"], ScheduleUpdateBody(interval_minutes=30), session)
+    preview = service.preview_update(plan["id"], ScheduleUpdateBody(interval_minutes=30), session)
+    stale = ScheduleConfirmation(**{**preview["confirmation"], "accepted": True, "interval_minutes": 60})
+    with pytest.raises(ValueError, match="重新预览"):
+        await service.update(plan["id"], ScheduleUpdateBody(interval_minutes=30, confirmation=stale), session)
+    changed = await update(service, plan["id"], ScheduleUpdateBody(interval_minutes=30))
+    assert changed["interval_minutes"] == 30 and changed["enabled"] is True
+
+
+async def test_archived_plan_keeps_history_and_releases_profile_reference(env):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    plan = create(service, probe_body(profile["id"]), session)
+    service._finish(plan["id"], service._entry(clock(), "passed", total_ms=42))
+    await service.delete(plan["id"])
+    archived = service.get(plan["id"])
+    assert archived["deleted_at"] and service.results(plan["id"])[0]["status"] == "passed"
+    assert service.in_use(profile["id"]) is False
+    assert service._wait_seconds() == 30.0
+    with pytest.raises(ValueError, match="不存在"):
+        await service.update(plan["id"], ScheduleUpdateBody(name="不能编辑"), session)
+
+
+async def test_internal_schedule_error_is_not_persisted_with_exception_text(env, monkeypatch):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    plan = create(service, probe_body(profile["id"]), session)
+    def fail(*args):
+        raise RuntimeError("sk-internal-schedule-secret Cookie=private")
+    monkeypatch.setattr(vault, "decrypt_profile", fail)
+    await service._execute_claimed(storage.schedule(plan["id"]), session)
+    entry = storage.schedule(plan["id"])["history"][-1]
+    assert entry["status"] == "failed" and entry["error"] == "内部处理失败；详情见本地诊断日志"
+    assert "sk-internal-schedule-secret" not in storage.connection.execute("SELECT document FROM schedules WHERE id=?", (plan["id"],)).fetchone()[0]

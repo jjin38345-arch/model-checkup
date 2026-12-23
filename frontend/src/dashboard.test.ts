@@ -43,14 +43,17 @@ const runs = [
   { id: 'r2', status: 'running', created_at: '2026-12-21T08:00:00Z', models: ['mock-one'], total: 4, completed: 1, profile_name: '另一条连接' },
   { id: 'r3', status: 'interrupted', created_at: 'invalid', models: [], total: 0, completed: 0 },
 ]
+const runPage = { items: runs, total: runs.length, overall_total: runs.length, live_total: 1, limit: 5, offset: 0 }
+const emptyRunPage = { items: [], total: 0, overall_total: 0, live_total: 0, limit: 5, offset: 0 }
 const schedules = [{ id: 's1', name: '每日检测', enabled: true, next_run_at: '2026-12-22T08:00:00Z', interval_minutes: 1440, max_results: 1 }, { id: 's2', name: '已暂停', enabled: false, next_run_at: '2026-12-21T09:00:00Z', interval_minutes: 60, max_results: 1 }]
 const modeltrace = { active: 'mt-active', selected_engine: 'dubias', versions: [{ id: 'mt-active', models: 22, created_at: '2026-12-20T08:00:00Z', source: 'bundled', in_use: false, can_delete: false, report_count: 0 }] }
 const dubias = { active: 'du-active', engine: 'dubias', versions: [{ id: 'du-active', models: 84, created_at: '2026-12-20T08:00:00Z', source: 'bundled', origin: 'bundled', in_use: false, can_delete: false, report_count: 0 }] }
-beforeEach(() => { vi.resetAllMocks(); api.runs.mockResolvedValue(runs); api.schedules.mockResolvedValue(schedules); api.fingerprints.mockResolvedValue(modeltrace); api.dubias.mockResolvedValue(dubias) })
+beforeEach(() => { vi.resetAllMocks(); api.runs.mockResolvedValue(runPage); api.schedules.mockResolvedValue(schedules); api.fingerprints.mockResolvedValue(modeltrace); api.dubias.mockResolvedValue(dubias) })
 afterEach(() => { for (const app of mounted.splice(0)) app.unmount() })
 describe('概览数据与交互', () => {
   it('展示真实摘要，限制近期记录数量并按时间排序，不暴露连接密钥', async () => {
     const view = mount(); await settle()
+    expect(api.runs).toHaveBeenCalledWith({ limit: 5 })
     expect(view.state.recentRuns.map(r => r.id)).toEqual(['r2', 'r1', 'r3'])
     expect(view.state.enabledSchedules.map(s => s.id)).toEqual(['s1'])
     expect(view.state.nextSchedule.id).toBe('s1')
@@ -96,7 +99,7 @@ describe('概览数据与交互', () => {
     expect(text(view.root)).not.toContain('当前指纹库未提供')
   })
   it('单项失败可独立重试，不丢失成功数据，刷新期间旧响应不覆盖新状态', async () => {
-    api.runs.mockResolvedValueOnce(runs)
+    api.runs.mockResolvedValueOnce(runPage)
     const old = deferred(); const fresh = deferred(); api.runs.mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise)
     api.schedules.mockRejectedValue(new Error('计划暂不可用')); api.fingerprints.mockRejectedValue(new Error('指纹暂不可用')); api.dubias.mockRejectedValue(new Error('Dubias 暂不可用'))
     const view = mount(); await settle()
@@ -106,7 +109,7 @@ describe('概览数据与交互', () => {
     expect(text(view.root)).toContain('计划数据暂不可用')
     expect(view.state.recentRuns.map(r => r.id)).toEqual(['r2', 'r1', 'r3'])
     const first = view.state.refresh(); await settle(); const second = view.state.refresh(); await settle()
-    fresh.resolve(runs); old.resolve([]); await first; await second; await settle()
+    fresh.resolve(runPage); old.resolve(emptyRunPage); await first; await second; await settle()
     expect(view.state.recentRuns.map(r => r.id)).toEqual(['r2', 'r1', 'r3'])
     expect(view.state.loading).toBe(false)
   })
@@ -114,11 +117,11 @@ describe('概览数据与交互', () => {
     const view = mount(); await settle()
     api.runs.mockRejectedValue(new Error('runs offline')); await view.state.refresh(); await settle()
     expect(view.state.recentRuns.map(r => r.id)).toEqual(['r2', 'r1', 'r3']); expect(text(view.root)).toContain('runs offline')
-    const pending = deferred(); api.runs.mockReturnValue(pending.promise); const request = view.state.refresh(); await settle(); view.app.unmount(); mounted.splice(mounted.indexOf(view.app), 1); pending.resolve([]); await request; await settle()
+    const pending = deferred(); api.runs.mockReturnValue(pending.promise); const request = view.state.refresh(); await settle(); view.app.unmount(); mounted.splice(mounted.indexOf(view.app), 1); pending.resolve(emptyRunPage); await request; await settle()
     expect(view.state.recentRuns).toHaveLength(3)
   })
   it('没有记录或计划时显示空态；点击事件传递正确目标', async () => {
-    api.runs.mockResolvedValue([]); api.schedules.mockResolvedValue([])
+    api.runs.mockResolvedValue(emptyRunPage); api.schedules.mockResolvedValue([])
     const view = mount(); await settle()
     expect(text(view.root)).toContain('还没有测试记录'); expect(text(view.root)).toContain('暂无启用计划')
     const clicks = []

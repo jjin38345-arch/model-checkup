@@ -1,4 +1,4 @@
-import type { EffortLevels, AppPreferences, AppStatus, CaseEdit, Catalog, DubiasCheck, FingerprintStatus, ModelList, Preview, ProbeResult, Profile, QuestionPack, RerunPreview, RunConfig, RunDetail, RunSummary, RuntimeInfo, Schedule, ScheduleCreate, SchedulePatch, ScheduleResult, UpdateCheck } from './types'
+import type { EffortLevels, AppPreferences, AppStatus, CaseEdit, Catalog, DubiasCheck, FingerprintStatus, ModelList, Preview, ProbeResult, Profile, QuestionPack, RerunPreview, RescorePreview, RescoreSummary, RunConfig, RunDetail, RunPage, RunQuery, RuntimeInfo, Schedule, ScheduleCreate, SchedulePatch, SchedulePreview, ScheduleResult, UpdateCheck } from './types'
 
 let csrf = ''
 export function clearSession() { csrf = '' }
@@ -53,6 +53,8 @@ export const api = {
   settings: () => request<AppPreferences>('/settings'),
   saveSettings: (body: Partial<AppPreferences>) => request<AppPreferences>('/settings', 'PATCH', body),
   runtime: () => request<RuntimeInfo>('/settings/runtime'),
+  backupUrl: () => '/api/backup',
+  openDataDir: () => request<void>('/settings/open-data-dir', 'POST', {}, true),
   changePort: (body: { port: number }) => request<{ new_url: string; restarting: boolean }>('/settings/port', 'POST', body),
   quit: () => request<{ quitting: boolean }>('/app/quit', 'POST', {}),
   profiles: () => request<Profile[]>('/profiles'),
@@ -71,11 +73,28 @@ export const api = {
   createRun: (body: RunConfig) => request<{ id: string }>('/runs', 'POST', body),
   rerunPreview: (id: string) => request<RerunPreview>(`/runs/${segment(id)}/rerun-preview`),
   rerun: (id: string, revision: string) => request<{ id: string }>(`/runs/${segment(id)}/rerun`, 'POST', { revision }),
-  runs: () => request<RunSummary[]>('/runs'),
+  runs: (params: RunQuery = {}) => {
+    const query = new URLSearchParams({ limit: String(params.limit ?? 25), offset: String(params.offset ?? 0) })
+    if (params.status) query.set('status', params.status)
+    if (params.query?.trim()) query.set('q', params.query.trim())
+    return request<RunPage>(`/runs?${query}`)
+  },
+  runIds: (params: Pick<RunQuery, 'status' | 'query'> & { excludeLive?: boolean } = {}) => {
+    const query = new URLSearchParams()
+    if (params.status) query.set('status', params.status)
+    if (params.query?.trim()) query.set('q', params.query.trim())
+    if (params.excludeLive) query.set('exclude_live', 'true')
+    const suffix = query.size ? `?${query}` : ''
+    return request<{ ids: string[]; total: number }>(`/runs/ids${suffix}`)
+  },
   run: (id: string) => request<RunDetail>(`/runs/${segment(id)}`),
+  rescorePreview: (id: string) => request<RescorePreview>(`/runs/${segment(id)}/rescore-preview`),
+  rescore: (id: string, revision: number) => request<{ run: RunDetail; summary: RescoreSummary }>(`/runs/${segment(id)}/rescore`, 'POST', { revision }),
   deleteRun: (id: string) => request<void>(`/runs/${segment(id)}`, 'DELETE', undefined, true),
   deleteRuns: (ids: string[]) => request<{ deleted: string[]; skipped: string[] }>('/runs/delete', 'POST', { ids }),
   schedules: () => request<Schedule[]>('/schedules'),
+  previewScheduleCreate: (body: ScheduleCreate) => request<SchedulePreview>('/schedules/preview', 'POST', body),
+  previewScheduleUpdate: (id: string, body: SchedulePatch) => request<SchedulePreview>(`/schedules/${segment(id)}/preview`, 'POST', body),
   createSchedule: (body: ScheduleCreate) => request<Schedule>('/schedules', 'POST', body),
   updateSchedule: (id: string, body: SchedulePatch) => request<Schedule>(`/schedules/${segment(id)}`, 'PATCH', body),
   deleteSchedule: (id: string) => request<void>(`/schedules/${segment(id)}`, 'DELETE', undefined, true),

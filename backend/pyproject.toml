@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-model-bench"
-version = "0.6.2"
+version = "0.7.0"
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115,<1", "uvicorn>=0.34,<1", "httpx>=0.28,<0.29",
@@ -14,7 +14,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8,<10", "pytest-asyncio>=0.25,<2"]
+test = ["pytest>=8,<10", "pytest-asyncio>=0.25,<2", "httpx2>=2,<3"]
 native = ["pyinstaller==6.22.3; sys_platform == 'win32'"]
 
 [tool.setuptools.packages.find]

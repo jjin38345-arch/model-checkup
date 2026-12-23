@@ -39,6 +39,7 @@ describe('作品中的校验码只作静态文字提示', () => {
     expect(html).toContain('ABC234')
     expect(html).toContain(message)
     expect(html).not.toContain('已出现在作品中')
+    expect(html).toContain('HTML 动画不调用模型裁判，只能人工评审')
     expect(html).toContain('sandbox="allow-scripts"')
   })
 })

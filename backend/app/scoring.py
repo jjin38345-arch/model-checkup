@@ -13,6 +13,7 @@ from defusedxml.common import DefusedXmlException
 
 from .watermark import watermark_in_text
 
+SCORING_VERSION = "rules-v2"
 MAX_SVG_BYTES = 256 * 1024
 MAX_ANSWER_BYTES = 1024 * 1024
 SVG_NS = "http://www.w3.org/2000/svg"
@@ -310,7 +311,7 @@ def final_number(text: str):
     """从带推导过程的回答里取最终答案数字。
 
     先去掉 LaTeX 包装（行内/行间公式符号、$、text{}）和 Markdown 加粗，并忽略「如果/假设……」开头的假设段落；
-    然后依次尝试：最后一行「答案：N」（题目要求的格式）→ boxed{} → 「答案是/为 N」→ 「最少/至少…N 个/颗」总数结论（跳过带形状口味的中间量）
+    然后依次尝试：最后一行「答案：N」（题目要求的格式）→ 明确的更正/改答 → boxed{} → 「答案是/为 N」→ 「最少/至少…N 个/颗」总数结论（跳过带形状口味的中间量）
     → 结尾一行的最后一个数字。结论句出现在第一段（先给结论再推导）时以第一段为准。
     """
     text = unicodedata.normalize("NFKC", text).replace(",", "")
@@ -325,12 +326,33 @@ def final_number(text: str):
         last = re.match(r"\s*(?:最终)?答案\s*[:：]\s*(" + NUMBER + r")", lines[-1])
         if last:
             return Decimal(last.group(1))
-    found = re.findall(r"\\boxed\{\s*(" + NUMBER + ")", plain)
-    if found:
-        return Decimal(found[-1])
     paragraphs = [p for p in re.split(r"\n\s*\n", plain)
                   if p.strip() and not re.match(r"\s*(?:如果|若|假如|假设|倘若)", p)]
     body = "\n\n".join(paragraphs)
+    corrections = []
+    correction = re.compile(r"(?:更正|改答|纠正)(?:答案)?\s*(?:为|是|成|到|:|：)\s*(" + NUMBER + r")")
+    prior_words = re.compile(r"(?:原答案|原结论|原先|先前|之前|刚才|上面|此前|先算出|先给|算错|答错|写错|有误|错误|重新|再算|再核|复核|核对|最终答案|答案是|答案为)")
+    for match in correction.finditer(body):
+        clause = re.split(r"[。；;\n]", body[:match.start()])[-1]
+        tail = re.split(r"[。；;\n]", body[match.end():], maxsplit=1)[0]
+        # 只接受明确的改答：假设、否定、条件或“更正为 B 也可能错”的表述不能当最终修正。
+        if re.search(r"如果|若|假如|假设|倘若|否则|万一", clause):
+            continue
+        if re.search(r"(?:不能|不应|无需|不要|不需要|不存在|未必|不一定|也可能|可能仍|可能是错)[^。；;\n]{0,12}$", clause):
+            continue
+        if re.search(r"(?:错误地|误|错)\s*$", clause) and not re.search(r"错误\s*$", clause):
+            continue
+        if re.search(r"也可能|可能不对|可能仍|不一定|未必|不成立|也不对|也可能是错|可能出错|可能未必", tail):
+            continue
+        # 句首直述的“更正为 N”（前一句已经给出旧答案）是明确改答；其余必须回指先前的答案或核算过程。
+        if clause.strip() and not prior_words.search(clause):
+            continue
+        corrections.append(match.group(1))
+    if corrections:
+        return Decimal(corrections[-1])
+    found = re.findall(r"\\boxed\{\s*(" + NUMBER + ")", plain)
+    if found:
+        return Decimal(found[-1])
     for pattern in (r"(?:最终答案|答案)\s*(?:是|为|应为|:|：)\s*(" + NUMBER + ")", r"答\s*[:：]\s*(" + NUMBER + ")"):
         found = re.findall(pattern, body)
         if found:

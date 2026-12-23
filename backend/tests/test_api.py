@@ -169,12 +169,12 @@ def test_profile_referenced_by_schedule_explains_locked_edit_and_delete(client):
     created = client.post("/api/schedules", headers=headers, json={"name": "probe", "kind": "probe", "interval_minutes": 60, "enabled": False, "profile_id": profile["id"], "model": "mock-model"})
     assert created.status_code == 201
     plan = created.json()
-    # 暂停/改名/改间隔都不能解除引用：提示只说先删除计划。
+    # 暂停/改名/改间隔都不能解除引用：提示只说先归档计划。
     assert client.patch(f"/api/schedules/{plan['id']}", headers=headers, json={"name": "renamed", "interval_minutes": 90}).status_code == 200
     edit = client.put(f"/api/profiles/{profile['id']}", headers=headers, json={"name": "new", "key": "", "protocol": "chat", "base_url": "https://api.example.com"})
-    assert edit.status_code == 409 and edit.json()["detail"] == "有定时计划引用此密钥；请先删除相关计划，再进行编辑"
+    assert edit.status_code == 409 and edit.json()["detail"] == "有定时计划引用此密钥；请先归档相关计划，再进行编辑"
     delete = client.delete(f"/api/profiles/{profile['id']}", headers=headers)
-    assert delete.status_code == 409 and delete.json()["detail"] == "有定时计划引用此密钥；请先删除相关计划，再删除密钥"
+    assert delete.status_code == 409 and delete.json()["detail"] == "有定时计划引用此密钥；请先归档相关计划，再删除密钥"
     assert client.delete(f"/api/schedules/{plan['id']}", headers=headers).status_code == 204
     assert client.put(f"/api/profiles/{profile['id']}", headers=headers, json={"name": "new", "key": "", "protocol": "chat", "base_url": "https://api.example.com"}).status_code == 200
 

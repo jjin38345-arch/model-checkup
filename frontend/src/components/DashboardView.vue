@@ -8,6 +8,7 @@ import { errorMessage } from '../utils'
 const props = defineProps<{ profiles: Profile[]; catalog: Catalog | null; version: string }>()
 const emit = defineEmits<{ start: []; profiles: []; fingerprints: []; schedules: []; openRun: [id: string] }>()
 const runs = ref<RunSummary[]>([])
+const runsTotal = ref(0)
 const schedules = ref<Schedule[]>([])
 const fingerprintStatus = ref<FingerprintStatus | null>(null)
 const dubiasStatus = ref<FingerprintStatus | null>(null)
@@ -17,7 +18,7 @@ const schedulesError = ref('')
 const fingerprintError = ref('')
 let generation = 0
 let mounted = false
-const statusLabels: Record<RunStatus, string> = { queued: '排队中', running: '进行中', completed: '已完成', cancelled: '已取消', interrupted: '已中断' }
+const statusLabels: Record<RunStatus, string> = { queued: '排队中', running: '进行中', completed: '已完成', cancelled: '已取消', interrupted: '已中断', failed: '失败' }
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 const recentRuns = computed(() => runs.value.slice().sort((a, b) => (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0)).slice(0, 5))
 const enabledSchedules = computed(() => schedules.value.filter(schedule => schedule.enabled))
@@ -51,9 +52,9 @@ async function refresh() {
   const own = ++generation
   loading.value = true
   runsError.value = ''; schedulesError.value = ''; fingerprintError.value = ''
-  const [runResult, scheduleResult, fingerprintResult, dubiasResult] = await Promise.allSettled([api.runs(), api.schedules(), api.fingerprints(), api.dubias()])
+  const [runResult, scheduleResult, fingerprintResult, dubiasResult] = await Promise.allSettled([api.runs({ limit: 5 }), api.schedules(), api.fingerprints(), api.dubias()])
   if (!mounted || own !== generation) return
-  if (runResult.status === 'fulfilled') runs.value = runResult.value; else runsError.value = errorMessage(runResult.reason)
+  if (runResult.status === 'fulfilled') { runs.value = runResult.value.items; runsTotal.value = runResult.value.overall_total } else runsError.value = errorMessage(runResult.reason)
   if (scheduleResult.status === 'fulfilled') schedules.value = scheduleResult.value; else schedulesError.value = errorMessage(scheduleResult.reason)
   if (fingerprintResult.status === 'fulfilled') {
     fingerprintStatus.value = fingerprintResult.value
@@ -90,7 +91,7 @@ onBeforeUnmount(() => { mounted = false; generation++ })
         <div v-else-if="loading && recentRuns.length === 0" class="dashboard-empty" role="status"><LoaderCircle :size="20" class="spin" /><span>正在读取近期记录…</span></div>
         <div v-else-if="recentRuns.length === 0" class="dashboard-empty"><span class="empty-mark"><Clock3 :size="21" /></span><strong>还没有测试记录</strong><span>运行第一次检测后，结果会显示在这里。</span><button class="button primary" @click="emit('start')"><FlaskConical :size="16" />开始测试</button></div>
         <TransitionGroup v-else name="run-item" tag="div" class="run-list"><button v-for="run in recentRuns" :key="run.id" class="run-row" @click="emit('openRun', run.id)"><span class="run-mark" :class="run.status"><Activity v-if="run.status === 'running' || run.status === 'queued'" :size="17" /><Clock3 v-else :size="17" /></span><span class="run-main"><span class="run-meta"><strong>{{ run.profile_name || '本地连接' }}</strong><span>{{ formatDate(run.created_at) }}</span></span><span class="run-models">{{ modelSummary(run.models) }}</span></span><span class="run-progress"><span class="run-progress-label"><span class="badge" :class="run.status">{{ statusLabels[run.status] }}</span><span>{{ run.completed }} / {{ run.total }} 项</span></span><span class="progress-track" aria-hidden="true"><span :style="{ width: progress(run) + '%' }" /></span></span><ArrowRight :size="16" class="run-arrow" /></button></TransitionGroup>
-        <footer v-if="recentRuns.length > 0" class="dashboard-panel-footer"><span>{{ runs.length === 200 ? '当前接口提供最近 200 条摘要' : '当前有 ' + runs.length + ' 条摘要' }}</span><button class="text-button" @click="emit('openRun', recentRuns[0].id)">打开最新结果<ArrowRight :size="14" /></button></footer>
+        <footer v-if="recentRuns.length > 0" class="dashboard-panel-footer"><span>本地共 {{ runsTotal }} 条记录，此处仅请求最近 5 条摘要</span><button class="text-button" @click="emit('openRun', recentRuns[0].id)">打开最新结果<ArrowRight :size="14" /></button></footer>
       </section>
       <aside class="dashboard-side">
         <section class="panel dashboard-panel" aria-labelledby="next-title"><header class="dashboard-panel-heading"><div><span class="panel-icon"><CalendarClock :size="17" /></span><div><h2 id="next-title">定时检测</h2><p>已启用 {{ schedulesError ? '—' : loading ? '…' : enabledSchedules.length }} 个计划</p></div></div><button class="icon-button" aria-label="管理定时计划" @click="emit('schedules')"><ArrowRight :size="16" /></button></header>

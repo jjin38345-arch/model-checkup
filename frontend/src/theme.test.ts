@@ -81,3 +81,28 @@ describe('主题存储键兼容', () => {
     expect(readAccent(storage)).toBe('amber')
   })
 })
+
+describe('路由切换后的主内容焦点', () => {
+  it('路由切换时焦点进入主内容并回到页首，不使用会把标题顶到吸顶栏下面的 scrollIntoView', () => {
+    const source = readFileSync(new URL('./App.vue', import.meta.url), 'utf8')
+    const start = source.indexOf('async function focusRouteMain()')
+    const end = source.indexOf('// 「跳转到主内容」')
+    expect(start).toBeGreaterThan(-1)
+    expect(end).toBeGreaterThan(start)
+    const code = source.slice(start, end).replace(/\/\/.*$/gm, '')
+    expect(code).toContain('focus({ preventScroll: true })')
+    expect(code).toContain('window.scrollTo({ top: 0 })')
+    expect(code).not.toContain('scrollIntoView')
+    expect(source.slice(source.indexOf('function routeChanged()'), source.indexOf('function navigate('))).toContain('focusRouteMain()')
+  })
+  it('「跳转到主内容」快捷链接只聚焦主内容，不会把页面滚回页首', () => {
+    const source = readFileSync(new URL('./App.vue', import.meta.url), 'utf8')
+    const start = source.indexOf('async function focusMain()')
+    const end = source.indexOf('function routeChanged()')
+    expect(start).toBeGreaterThan(-1)
+    const code = source.slice(start, end).replace(/\/\/.*$/gm, '')
+    expect(code).toContain("getElementById('main-content')?.focus()")
+    expect(code).not.toContain('window.scrollTo')
+    expect(source).toContain('@click.prevent="focusMain"')
+  })
+})

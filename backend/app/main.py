@@ -2,15 +2,17 @@ import asyncio
 import csv
 import io
 import json
+import os
 import re
 import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field, ValidationError, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -23,6 +25,11 @@ from .fingerprint_updates import FingerprintStore, FingerprintUpdateError
 from .preferences import Preferences, PreferencesPatch
 from .runner import RunConfig, Runner
 from .schedules import ScheduleCreateBody, ScheduleUpdateBody, ScheduleService
+from .rescore import apply_rescore, rescore_preview
+from .diagnostics import configure_diagnostics
+from .backup import create_backup
+
+APP_VERSION = "0.7.0"
 from .storage import Storage, utcnow
 from .gateway import Gateway, GatewayError
 from .vault import Vault
@@ -82,6 +89,10 @@ class ProfileUpdateBody(ProfileBody):
 class ReviewBody(BaseModel):
     score: float = Field(ge=0, le=100, allow_inf_nan=False)
     note: str = Field(default="", max_length=2000)
+
+
+class RescoreBody(BaseModel):
+    revision: int = Field(strict=True, ge=1)
 
 
 class RerunBody(BaseModel):
@@ -147,6 +158,7 @@ class RollbackBody(BaseModel):
 
 def create_app(settings: Settings | None = None, gateway=None):
     settings = settings or Settings()
+    configure_diagnostics()
     storage = Storage(settings.data_dir / "bench.sqlite3")
     vault = Vault(storage, settings.session_seconds)
     preferences = Preferences(storage)
@@ -264,6 +276,10 @@ def create_app(settings: Settings | None = None, gateway=None):
             raise HTTPException(404, "测试记录不存在")
         return run
 
+    def require_rescore_idle(run_id, run):
+        if run_id in runner.tasks or run.get("status") in {"queued", "running"}:
+            raise HTTPException(409, "运行中或排队中的报告不能重判，请先完成或取消测试")
+
     def present_run(run):
         document = dict(run)
         document["results"] = []
@@ -291,7 +307,7 @@ def create_app(settings: Settings | None = None, gateway=None):
 
     @app.get("/api/status")
     async def status(request: Request):
-        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": "0.6.2"}
+        return {"configured": vault.configured, "unlocked": vault.get_session(request.cookies.get(cookie_name)) is not None, "version": APP_VERSION}
 
     @app.post("/api/vault/setup")
     async def setup(body: PasswordBody):
@@ -348,7 +364,20 @@ def create_app(settings: Settings | None = None, gateway=None):
             "docker": "在 Compose 目录修改 .env 的 BENCH_PORT（如 BENCH_PORT=8790），确认端口未占用后运行 docker compose up -d。容器内部仍用 8789，命名卷不变。",
             "server": "启动服务时修改 --port，并把 BENCH_ORIGINS 更新为新地址，再重启。",
         }
-        return {"mode": mode, "port": settings.public_port or request.url.port, "can_change_port": mode == "native" and settings.native_control is not None, "can_quit": mode == "native" and settings.native_control is not None, "port_help": help_text.get(mode, help_text["server"]), "data_dir": str(settings.data_dir)}
+        return {"mode": mode, "port": settings.public_port or request.url.port, "can_change_port": mode == "native" and settings.native_control is not None, "can_quit": mode == "native" and settings.native_control is not None, "can_open_data_dir": mode == "native" and os.name == "nt", "port_help": help_text.get(mode, help_text["server"]), "data_dir": str(settings.data_dir)}
+
+    @app.get("/api/backup")
+    async def download_backup(current=Depends(session)):
+        async with maintenance:
+            path, download_name = await asyncio.to_thread(create_backup, storage, settings.data_dir, APP_VERSION)
+        return FileResponse(path, media_type="application/zip", filename=download_name, background=BackgroundTask(lambda: path.unlink(missing_ok=True)))
+
+    @app.post("/api/settings/open-data-dir", status_code=204)
+    async def open_data_dir(current=Depends(session)):
+        if settings.runtime_mode != "native" or os.name != "nt":
+            raise HTTPException(400, "只有 Windows 免安装版支持打开数据目录；Docker 数据由命名卷管理，请使用备份导出。")
+        await asyncio.to_thread(os.startfile, settings.data_dir)
+        return Response(status_code=204)
 
     @app.post("/api/settings/port", status_code=202)
     async def change_port(body: PortBody, background: BackgroundTasks, current=Depends(session)):
@@ -437,7 +466,7 @@ def create_app(settings: Settings | None = None, gateway=None):
         if schedules.executing():
             raise HTTPException(409, "请先等待正在执行的定时任务结束，再进行编辑")
         if schedules.in_use(profile_id):
-            raise HTTPException(409, "有定时计划引用此密钥；请先删除相关计划，再进行编辑")
+            raise HTTPException(409, "有定时计划引用此密钥；请先归档相关计划，再进行编辑")
         if any(storage.run(rid)["config"].get("profile_id") == profile_id or (storage.run(rid)["config"].get("judge") or {}).get("profile_id") == profile_id for rid in runner.tasks):
             raise HTTPException(409, "请先完成或取消使用此密钥的测试，再进行编辑")
         result = vault.update_profile(current, profile_id, body.name, body.key, body.protocol, body.base_url)
@@ -453,7 +482,7 @@ def create_app(settings: Settings | None = None, gateway=None):
         if schedules.executing():
             raise HTTPException(409, "请先等待正在执行的定时任务结束，再进行删除")
         if schedules.in_use(profile_id):
-            raise HTTPException(409, "有定时计划引用此密钥；请先删除相关计划，再删除密钥")
+            raise HTTPException(409, "有定时计划引用此密钥；请先归档相关计划，再删除密钥")
         if any(storage.run(rid)["config"].get("profile_id") == profile_id or (storage.run(rid)["config"].get("judge") or {}).get("profile_id") == profile_id for rid in runner.tasks):
             raise HTTPException(409, "请先完成或取消使用此密钥的测试")
         storage.delete_profile(profile_id)
@@ -539,8 +568,17 @@ def create_app(settings: Settings | None = None, gateway=None):
             return {"id": runner.create(body, current)}
 
     @app.get("/api/runs")
-    async def list_runs(current=Depends(session)):
-        # 记录里保存的是测试当时的密钥名称；旧记录没有时用当前同 ID 的密钥名补上
+    async def list_runs(
+        limit: int | None = Query(default=None, ge=1, le=100),
+        offset: int = Query(default=0, ge=0),
+        status: Literal["queued", "running", "completed", "cancelled", "interrupted", "failed"] | None = None,
+        q: str | None = Query(default=None, max_length=200),
+        current=Depends(session),
+    ):
+        # 指定分页/筛选参数时只提取摘要；无参数响应保留给旧版内部调用与兼容测试。
+        if limit is not None or status is not None or q is not None or offset:
+            query = q.strip() if q and q.strip() else None
+            return storage.run_page(limit or 25, offset, status, query)
         names = {p["id"]: p["name"] for p in storage.profiles()}
         rows = []
         for run in storage.runs():
@@ -551,6 +589,17 @@ def create_app(settings: Settings | None = None, gateway=None):
             row["protocol"] = run.get("protocol")
             rows.append(row)
         return rows
+
+    @app.get("/api/runs/ids")
+    async def list_run_ids(
+        status: Literal["queued", "running", "completed", "cancelled", "interrupted", "failed"] | None = None,
+        q: str | None = Query(default=None, max_length=200),
+        exclude_live: bool = False,
+        current=Depends(session),
+    ):
+        query = q.strip() if q and q.strip() else None
+        ids = storage.run_ids(status, query, exclude_live)
+        return {"ids": ids, "total": len(ids)}
 
     @app.post("/api/runs/delete")
     async def delete_runs(body: DeleteRunsBody, current=Depends(session)):
@@ -625,18 +674,31 @@ def create_app(settings: Settings | None = None, gateway=None):
         except ValueError as error:
             raise HTTPException(404, str(error)) from None
 
+    @app.post("/api/schedules/preview")
+    async def preview_schedule(body: ScheduleCreateBody, current=Depends(session)):
+        check_session(current)
+        return schedules.preview_create(body, current)
+
     @app.post("/api/schedules", status_code=201)
     async def create_schedule(body: ScheduleCreateBody, current=Depends(session)):
         async with maintenance:
             check_session(current)
             return schedules.create(body, current)
 
+    @app.post("/api/schedules/{schedule_id}/preview")
+    async def preview_schedule_update(schedule_id: str, body: ScheduleUpdateBody, current=Depends(session)):
+        check_session(current)
+        try:
+            return schedules.preview_update(schedule_id, body, current)
+        except ValueError as error:
+            raise HTTPException(404 if str(error) == "定时计划不存在" else 400, str(error)) from None
+
     @app.patch("/api/schedules/{schedule_id}")
     async def update_schedule(schedule_id: str, body: ScheduleUpdateBody, current=Depends(session)):
         async with maintenance:
             check_session(current)
             try:
-                return await schedules.update(schedule_id, body)
+                return await schedules.update(schedule_id, body, current)
             except ValueError as error:
                 raise HTTPException(404 if str(error) == "定时计划不存在" else 400, str(error)) from None
 
@@ -681,20 +743,43 @@ def create_app(settings: Settings | None = None, gateway=None):
                 await asyncio.sleep(0.5)
         return StreamingResponse(generate(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})
 
+    @app.get("/api/runs/{run_id}/rescore-preview")
+    async def rescore_run_preview(run_id: str, current=Depends(session)):
+        async with maintenance:
+            run = get_run(run_id)
+            require_rescore_idle(run_id, run)
+            result = rescore_preview(run)
+            result["revision"] = storage.revision(run_id)
+            return result
+
+    @app.post("/api/runs/{run_id}/rescore")
+    async def rescore_run(run_id: str, body: RescoreBody, current=Depends(session)):
+        async with maintenance:
+            run = get_run(run_id)
+            require_rescore_idle(run_id, run)
+            if body.revision != storage.revision(run_id):
+                raise HTTPException(409, "报告在预览后已变化，请重新预览再重判")
+            updated, summary = apply_rescore(run)
+            if not summary["eligible"]:
+                raise HTTPException(400, "这份报告没有支持离线重判的客观题")
+            storage.save_run(updated)
+            return {"run": present_run(updated), "summary": summary}
+
     @app.post("/api/runs/{run_id}/results/{result_id}/review")
     async def review(run_id: str, result_id: str, body: ReviewBody, current=Depends(session)):
-        run = get_run(run_id)
-        result = next((r for r in run["results"] if r["id"] == result_id), None)
-        if result is None:
-            raise HTTPException(404, "题目记录不存在")
-        if result["module"] != "svg" or not (result.get("artifact_svg") or result.get("artifact_html")):
-            raise HTTPException(400, "此结果不支持主观作品评分")
-        result.setdefault("reviews", []).append({"score": body.score, "note": body.note, "created_at": utcnow(), "source": "human"})
-        result["score"] = body.score
-        result["score_source"] = "human"
-        result["status"] = "review"
-        storage.save_run(run)
-        return present_run(run)
+        async with maintenance:
+            run = get_run(run_id)
+            result = next((r for r in run["results"] if r["id"] == result_id), None)
+            if result is None:
+                raise HTTPException(404, "题目记录不存在")
+            if result["module"] != "svg" or not (result.get("artifact_svg") or result.get("artifact_html")):
+                raise HTTPException(400, "此结果不支持主观作品评分")
+            result.setdefault("reviews", []).append({"score": body.score, "note": body.note, "created_at": utcnow(), "source": "human"})
+            result["score"] = body.score
+            result["score_source"] = "human"
+            result["status"] = "review"
+            storage.save_run(run)
+            return present_run(run)
 
     @app.get("/api/runs/{run_id}/results/{result_id}/artifact.svg")
     async def artifact(run_id: str, result_id: str, current=Depends(session)):
@@ -732,9 +817,10 @@ def create_app(settings: Settings | None = None, gateway=None):
         else:
             output = io.StringIO()
             writer = csv.writer(output)
-            writer.writerow(["模型", "题目", "模块", "状态", "评分", "理由", "回答", "总耗时毫秒", "输入tokens", "输出tokens"])
+            writer.writerow(["模型", "题目", "模块", "状态", "评分", "理由", "回答", "总耗时毫秒", "输入tokens", "输出tokens", "评分规则", "重判时间", "重判来源"])
             for result in run["results"]:
-                values = [result["model"], result["title"], result["module"], result["status"], result["score"], result["reason"], result["answer"], result["metrics"].get("total_ms"), result["metrics"].get("input_tokens"), result["metrics"].get("output_tokens")]
+                last_rescore = result.get("last_rescore") or {}
+                values = [result["model"], result["title"], result["module"], result["status"], result["score"], result["reason"], result["answer"], result["metrics"].get("total_ms"), result["metrics"].get("input_tokens"), result["metrics"].get("output_tokens"), result.get("scoring_version") or run.get("scoring_version"), last_rescore.get("at"), last_rescore.get("source")]
                 writer.writerow(["'" + v if isinstance(v, str) and v.lstrip().startswith(("=", "+", "-", "@", "\t", "\r")) else v for v in values])
             content, media = "\ufeff" + output.getvalue(), "text/csv; charset=utf-8"
         return Response(content, media_type=media, headers={"Content-Disposition": f'attachment; filename="model-bench-{run_id}.{format}"'})

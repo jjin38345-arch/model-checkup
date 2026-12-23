@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Activity, ArrowUpRight, CalendarClock, Check, ChevronRight, CircleAlert, Fingerprint, FlaskConical, History, KeyRound, LayoutDashboard, LoaderCircle, LockKeyhole, Moon, Settings, ShieldCheck, Sun, X } from 'lucide-vue-next'
 import type { AppPreferences, AppStatus, Catalog, Profile } from './types'
 import { api, clearSession } from './api'
@@ -60,12 +60,33 @@ function readRoute() {
   const match = nav.find(item => `/${item.id}` === hash)
   page.value = match?.id || 'overview'; runId.value = ''
 }
-function focusMain() { const main = document.getElementById('main-content'); main?.focus(); main?.scrollIntoView({ block: 'start' }) }
-function navigate(target: Page) { scheduleSourceRunId.value = ''; window.location.hash = `/${target}`; readRoute(); window.scrollTo({ top: 0 }) }
+// 路由切换：只把焦点移到主内容并回到页首，不调用 scrollIntoView（主区域紧贴滚动容器顶部，会被吸顶的 60px 顶栏遮住页面标题）。
+async function focusRouteMain() {
+  await nextTick()
+  const main = document.getElementById('main-content')
+  main?.focus({ preventScroll: true })
+  window.scrollTo({ top: 0 })
+}
+// 「跳转到主内容」快捷链接：聚焦主内容即可，不能把页面滚回最顶部。
+async function focusMain() {
+  await nextTick()
+  document.getElementById('main-content')?.focus()
+}
+function routeChanged() { readRoute(); window.scrollTo({ top: 0 }); void focusRouteMain() }
+function navigate(target: Page) {
+  scheduleSourceRunId.value = ''
+  const hash = `#/${target}`
+  if (window.location.hash === hash) routeChanged()
+  else window.location.hash = hash
+}
 // 先导航再写入来源报告：同一个报告再次点“设为定时测试”也会重新触发弹窗，
 // 而普通地进入定时页（侧栏、返回等）不会残留上一次报告的预填。
 function scheduleFromRun(id: string) { navigate('schedules'); scheduleSourceRunId.value = id }
-function openRun(id: string) { window.location.hash = `/runs/${encodeURIComponent(id)}`; readRoute(); window.scrollTo({ top: 0 }) }
+function openRun(id: string) {
+  const hash = `#/runs/${encodeURIComponent(id)}`
+  if (window.location.hash === hash) routeChanged()
+  else window.location.hash = hash
+}
 function notify(message: string) { toast.value = message; clearTimeout(toastTimer); toastTimer = setTimeout(() => { toast.value = '' }, 5500) }
 async function loadProfiles() {
   const own = workspaceGeneration
@@ -120,9 +141,9 @@ onMounted(() => {
   try { theme.value = resolveThemeMode(localStorage.getItem(THEME_STORAGE_KEY), window.matchMedia('(prefers-color-scheme: dark)').matches) } catch { /* Theme preference is optional. */ }
   try { accent.value = readAccent(localStorage) } catch { /* Accent preference is optional. */ }
   try { applyFontSize(Number(localStorage.getItem('model-checkup-font-size')) || 16) } catch { applyFontSize(16) }
-  applyTheme(); readRoute(); window.addEventListener('hashchange', readRoute); window.addEventListener('vault-session-expired', onExpired); void boot()
+  applyTheme(); readRoute(); window.addEventListener('hashchange', routeChanged); window.addEventListener('vault-session-expired', onExpired); void boot()
 })
-onBeforeUnmount(() => { clearTimeout(toastTimer); window.removeEventListener('hashchange', readRoute); window.removeEventListener('vault-session-expired', onExpired) })
+onBeforeUnmount(() => { clearTimeout(toastTimer); window.removeEventListener('hashchange', routeChanged); window.removeEventListener('vault-session-expired', onExpired) })
 </script>
 
 <template>

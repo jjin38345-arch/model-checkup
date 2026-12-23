@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Clock3, LoaderCircle, ShieldCheck } from 'lucide-vue-next'
-import type { Profile, Schedule, ScheduleCreate, ScheduleKind, SchedulePatch } from '../types'
+import type { Profile, Schedule, ScheduleCreate, ScheduleKind, SchedulePatch, SchedulePreview } from '../types'
 import { api } from '../api'
 import { errorMessage } from '../utils'
+import { needsScheduleConfirmation } from '../schedule'
 import ModalDialog from './ModalDialog.vue'
 import ModelCombobox from './ModelCombobox.vue'
+import ScheduleCostConfirmation from './ScheduleCostConfirmation.vue'
 
 const props = withDefaults(defineProps<{
   profiles?: Profile[]
@@ -23,6 +25,8 @@ const profileId = ref('')
 const model = ref('')
 const busy = ref(false)
 const error = ref('')
+const costPreview = ref<SchedulePreview | null>(null)
+const pendingBody = ref<ScheduleCreate | SchedulePatch | null>(null)
 const profileModels = computed(() => currentProfile.value?.model_cache?.models || [])
 const effortCount = computed(() => { const config = props.schedule?.config; return config ? config.models.length * config.case_ids.length * config.repeats : 0 })
 const currentProfile = computed(() => props.profiles.find(profile => profile.id === profileId.value))
@@ -36,6 +40,7 @@ function reset() {
   enabled.value = schedule?.enabled || false
   profileId.value = schedule?.profile_id || props.profiles[0]?.id || ''
   model.value = schedule?.model || props.profiles[0]?.model_cache?.models[0] || ''
+  costPreview.value = null; pendingBody.value = null
   error.value = ''
 }
 watch(() => [props.schedule, props.sourceRunId, props.profiles], reset, { immediate: true, deep: true })
@@ -59,6 +64,14 @@ function createBody(): ScheduleCreate {
   else { body.profile_id = profileId.value; body.model = model.value.trim() }
   return body
 }
+async function performSave(body: ScheduleCreate | SchedulePatch) {
+  busy.value = true
+  try {
+    const result = editing.value ? await api.updateSchedule(props.schedule!.id, body as SchedulePatch) : await api.createSchedule(body as ScheduleCreate)
+    emit('saved', result); emit('close')
+  } catch (e) { error.value = errorMessage(e) }
+  finally { busy.value = false }
+}
 async function save() {
   if (busy.value) return
   error.value = ''
@@ -69,20 +82,33 @@ async function save() {
   if (!validNumber(maxResults.value, 1, 200)) { error.value = '历史保留条数必须是 1 到 200 之间的整数。'; return }
   if (kind.value === 'run' && !sourceId.value) { error.value = '整份重测计划需要来源报告。'; return }
   if (kind.value === 'probe' && (!profileId.value || !model.value.trim())) { error.value = '定时探活需要选择密钥并填写模型。'; return }
-  const patch = editing.value ? patchBody() : null
+  const body: ScheduleCreate | SchedulePatch = editing.value ? patchBody() : createBody()
   // 没有改动时直接关闭，避免向后端提交空更新而出现“没有可更新的计划设置”。
-  if (patch && !Object.keys(patch).length) { emit('close'); return }
+  if (editing.value && !Object.keys(body).length) { emit('close'); return }
+  const needsConfirmation = needsScheduleConfirmation(props.schedule, body)
+  if (!needsConfirmation) { await performSave(body); return }
   busy.value = true
   try {
-    const result = editing.value ? await api.updateSchedule(props.schedule!.id, patch!) : await api.createSchedule(createBody())
-    emit('saved', result); emit('close')
+    costPreview.value = editing.value
+      ? await api.previewScheduleUpdate(props.schedule!.id, body as SchedulePatch)
+      : await api.previewScheduleCreate(body as ScheduleCreate)
+    pendingBody.value = body
   } catch (e) { error.value = errorMessage(e) }
   finally { busy.value = false }
 }
+async function confirmEnable() {
+  if (!pendingBody.value || !costPreview.value) return
+  const body = pendingBody.value
+  body.confirmation = { ...costPreview.value.confirmation, accepted: true }
+  costPreview.value = null; pendingBody.value = null
+  await performSave(body)
+}
+function cancelPreview() { costPreview.value = null; pendingBody.value = null }
 </script>
 
 <template>
-  <ModalDialog :title="editing ? '编辑定时计划' : '新建定时计划'" :busy="busy" wide @close="emit('close')">
+  <ScheduleCostConfirmation v-if="costPreview" :preview="costPreview" :busy="busy" @confirm="confirmEnable" @cancel="cancelPreview" />
+  <ModalDialog v-else :title="editing ? '编辑定时计划' : '新建定时计划'" :busy="busy" wide @close="emit('close')">
     <form id="schedule-form" class="stack-form schedule-form" @submit.prevent="save">
       <label for="schedule-name">计划名称</label>
       <input id="schedule-name" v-model="name" maxlength="80" placeholder="例如：每日模型探活" :disabled="busy" required autofocus />
@@ -108,7 +134,7 @@ async function save() {
         <select id="schedule-profile" v-model="profileId" :disabled="busy || editing"><option value="" disabled>选择一把密钥</option><option v-for="profile in profiles" :key="profile.id" :value="profile.id">{{ profile.name }} · {{ profile.protocol }}</option></select>
         <label for="schedule-model">探活模型</label>
         <ModelCombobox v-model="model" :options="profileModels" list-id="schedule-model" :disabled="busy || editing" :allow-typing="!editing" />
-        <p v-if="editing" class="field-hint">探活密钥和模型在计划创建后不可修改；如需更换，请新建一个计划并删除旧计划。</p>
+        <p v-if="editing" class="field-hint">探活密钥和模型在计划创建后不可修改；如需更换，请新建一个计划并归档旧计划。</p>
         <p v-else-if="currentProfile && !currentProfile.model_cache" class="field-hint">该密钥尚未获取模型列表，可以直接填写模型 ID。</p>
       </template>
       <label class="switch-label schedule-enabled"><input v-model="enabled" type="checkbox" :disabled="busy" /><span><strong>{{ enabled ? (editing ? '保存后启用' : '创建后启用') : '暂停（默认）' }}</strong><small>{{ enabled ? `每 ${interval || '—'} 分钟运行一次；锁定、离线或服务关闭时会跳过且不补跑。` : '默认暂停，不会自动发起请求。' }}</small></span></label>

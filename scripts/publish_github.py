@@ -8,8 +8,9 @@ import re
 import shutil
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
+
+from version_check import check_versions
 
 ROOT = Path(__file__).resolve().parents[1]
 DESCRIPTION = "本地运行的大模型检测工具：能力题、兼容性、测速，行为指纹可识别 GPT、Claude、Gemini、Grok、DeepSeek、Qwen、GLM、Kimi 等 16 个家族 84 个模型"
@@ -47,6 +48,11 @@ def main():
         fail("仓库名只能包含英文字母、数字、点、下划线和连字符")
     if visibility not in {"public", "private"}:
         fail("第二个参数只能是 public 或 private")
+    try:
+        version = check_versions(ROOT)
+    except (OSError, KeyError, ValueError) as error:
+        fail(str(error))
+    print(f"版本号一致：{version}")
     for tool, url in (("git", "https://git-scm.com/download/win"), ("gh", "https://cli.github.com")):
         if not shutil.which(tool):
             fail(f"没有安装 {tool}：{url}")
@@ -86,7 +92,6 @@ def main():
                 fail(f"{f}:{line} 发现{label}，已中止")
     print(f"共 {len(files)} 个文件，没有密钥、运行数据和本机路径")
 
-    version = tomllib.loads((ROOT / "backend" / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     has_head = run("git", "rev-parse", "--verify", "HEAD", check=False).returncode == 0
     if not has_head or run("git", "diff", "--cached", "--quiet", check=False).returncode:
         run("git", "commit", "-q", "-m", f"ModelCheckup {version}")

@@ -58,6 +58,20 @@ class CatalogTests(unittest.TestCase):
                  "| 圆形桃子味 | \\(8+7+1=16\\) |\n\n所以，20颗无法保证成功，答案为 \\(\\boxed{21\\text{颗}}\\)。\n\n"
                  "如果规定不能按手感选择形状、只能直接随机取糖，那么答案会是28颗。")
         self.assertEqual(score_case(case, {"text": latex})["status"], "passed")  # LaTeX 包装 + 结尾假设段
+        # 真实失败格式：先给错答，核对后明确更正；应取最后的修正值而不是第一次的「答案是」。
+        self.assertEqual(score_case(case, {"text": "答案是 29，后来核对后发现错误，更正为 21。"})["status"], "passed")
+        self.assertEqual(score_case(case, {"text": "答案为 \\boxed{29}。\n重新核算后改答为 21。"})["status"], "passed")
+        self.assertEqual(score_case(case, {"text": "答案是 29。另一个候选是 21，但没有核对或改答。"})["status"], "failed")
+        # 把旧答案“更正为”新数字若只是被转述/质疑，不能抢在最终答案之前。
+        self.assertEqual(score_case(case, {"text": "我先算出 29，后来才发现正确做法是把 29 更正为 21 也可能出错。最终答案为 29。"})["status"], "failed")
+        self.assertEqual(score_case(case, {"text": "答案是 29。否则应更正为 21。"})["status"], "failed")
+        self.assertEqual(score_case(case, {"text": "答案是 29。后来复核更正为 21。"})["status"], "passed")
+        self.assertEqual(score_case(case, {"text": "答案是 29。更正为 21。"})["status"], "passed")
+        self.assertEqual(score_case(case, {"text": "最终答案为 29。改答为 21。"})["status"], "passed")
+        self.assertEqual(score_case(case, {"text": "答案是 29。错误地更正为 21。"})["status"], "failed")
+        self.assertEqual(score_case(case, {"text": "答案是 21。如果之前算错，才应更正为 28。"})["status"], "passed")
+        self.assertEqual(score_case(case, {"text": "答案是 29。\n答案：21"})["status"], "passed")
+        self.assertEqual(score_case(case, {"text": "答案是 21。\n答案：29"})["status"], "failed")
         for cid in ("svg.pelican", "svg.qinshihuang"):
             self.assertGreaterEqual(get_case(cid)["min_output_tokens"], 8192)
         self.assertEqual(get_case("svg.qinshihuang")["timeout_seconds"], 3600)  # 复杂作品生成很慢

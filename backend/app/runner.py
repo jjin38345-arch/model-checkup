@@ -12,10 +12,11 @@ from pydantic import BaseModel, Field, field_validator
 
 from vendor.dubias.tokenizer import PROBE_OUTPUT_TOKENS
 from .catalog import execute_tool, get_case, load_catalog
-from .scoring import render_svg_png, score_case
+from .scoring import SCORING_VERSION, render_svg_png, score_case
 from .storage import utcnow
 from .gateway import Gateway, GatewayError
 from .effort import EFFORT_LEVELS, MESSAGES_EFFORTS
+from .diagnostics import log_internal_error
 
 
 class JudgeConfig(BaseModel):
@@ -157,7 +158,7 @@ class Runner:
             raise ValueError("单轮最多 240 次预计请求，请减少模型、题目或重复次数")
         warnings = ["所选密钥会向其配置的模型服务发起请求并产生费用；停止请求不保证停止上游计费。", "没有可靠价格表，不估造美元金额；输出上限不包括接口未披露的额外开销。", "请求规模为逻辑请求数；普通请求和裁判瞬时失败时最多自动重发一次（工具流程最多 3 次逻辑请求、每次最多重发一次），失败请求仍可能计费，所有尝试都会记录。指纹挑战不自动重发。"]
         if config.judge:
-            warnings.append("已启用额外模型裁判：作品与题面会发送给所选裁判，裁判消耗单独记录。")
+            warnings.append("已启用额外模型裁判：静态 SVG 作品与对应题面会发送给所选裁判，裁判消耗单独记录；HTML 动画不发送给裁判，始终人工评审。")
         if any(c["module"] == "fingerprint" for c in cases):
             mode = self.engine.mode()
             warnings.append("指纹包含长整数挑战；过低的输出上限可能导致有效样本不足，无法归因。" if mode["engine"] != "both"
@@ -201,7 +202,7 @@ class Runner:
             "models": config.models, "total": len(config.models) * len(config.case_ids) * config.repeats,
             "completed": 0, "config": config.model_dump(), "profile_name": profile["name"],
             "pack_version": self.catalog()["version"], "protocol": profile["protocol"], "endpoint": profile["base_url"],
-            "scoring_version": "rules-v1",
+            "scoring_version": SCORING_VERSION,
             "fingerprint_version": snapshot.get("id", snapshot.get("version", "unknown")),
             "fingerprint_engine": snapshot.get("engine", "modeltrace"), "results": [],
         }
@@ -406,7 +407,8 @@ class Runner:
             current["finished_at"] = utcnow()
             self.storage.save_run(current)
             raise
-        except Exception:
+        except Exception as error:
+            log_internal_error("任务内部处理失败", error, run_id=run_id)
             for child in children:
                 child.cancel()
             await asyncio.gather(*children, return_exceptions=True)
@@ -623,9 +625,11 @@ class Runner:
         except GatewayError as error:
             result.update(status="unsupported" if error.kind == "unsupported" else "error", reason=str(error))
             result["metrics"] = self._sum_metrics(result["attempts"])
-        except (ValueError, TypeError, KeyError, json.JSONDecodeError):
+        except (ValueError, TypeError, KeyError, json.JSONDecodeError) as error:
+            log_internal_error("单题数据或响应处理失败", error, case_id=case.get("id"), module=case.get("module"), model=model)
             result.update(status="error", reason="响应格式或测试数据不符合预期；未执行不可信内容")
-        except Exception:
+        except Exception as error:
+            log_internal_error("单题内部处理失败", error, case_id=case.get("id"), module=case.get("module"), model=model)
             result.update(status="error", reason="测试处理失败，未将异常判为模型答错")
         return result
 
@@ -648,7 +652,8 @@ class Runner:
             result["reason"] += "；附独立模型裁判建议，仍可人工复核"
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as error:
+            log_internal_error("静态 SVG 裁判处理失败", error, result_id=result.get("id"), case_id=result.get("case_id"))
             result["judge"] = {"model": config.judge.model, "error": "裁判未完成或无法解析；原始作品评分不受影响", "attempts": attempts}
 
     @staticmethod

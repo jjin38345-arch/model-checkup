@@ -114,6 +114,7 @@ pre { font-family: ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, mo
 .alert { display: flex; align-items: flex-start; gap: 9px; padding: 12px 14px; font-size: calc(12px * var(--font-scale, 1)); border: 1px solid var(--border); border-radius: 12px; margin: 14px 0; overflow-wrap: anywhere; }
 .alert.error { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 22%, transparent); }
 .alert.warning { background: var(--warning-soft); color: var(--warning); border-color: color-mix(in srgb, var(--warning) 22%, transparent); }
+.alert.success { background: var(--success-soft); color: var(--success); border-color: color-mix(in srgb, var(--success) 22%, transparent); }
 .alert svg { margin-top: 2px; }
 .alert ul { padding-left: 16px; margin: 0; }
 .alert .text-button { color: inherit; }
@@ -664,6 +665,8 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-subtle) 70%, trans
 @media (max-width: 800px) { .sidebar nav { gap: 2px; } .nav-item { min-width: 0; padding-inline: 2px; font-size: calc(11px * var(--font-scale, 1)); } .nav-item:hover, .nav-item.active { transform: none; } .nav-item.active { box-shadow: inset 0 -2px var(--primary); } }
 @media (max-width: 560px) { .nav-item { font-size: min(calc(11px * var(--font-scale, 1)), 3.1vw); gap: 2px; padding-inline: 0; } .nav-item svg { width: 16px; height: 16px; } }
 @media (max-width: 380px) { .sidebar nav { gap: 0; } .nav-item { font-size: min(calc(10px * var(--font-scale, 1)), 3vw); gap: 2px; padding-inline: 0; } .nav-item svg { width: 14px; height: 14px; } }
+/* 超窄屏保留七项文字导航，4 列两行比压缩到难以阅读的一排更可靠。 */
+@media (max-width: 480px) { .sidebar nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; } .nav-item { min-height: 52px; padding: 7px 1px; gap: 3px; font-size: calc(12px * var(--font-scale, 1)); line-height: 1.2; white-space: normal; overflow-wrap: anywhere; word-break: break-all; text-align: center; } .nav-item svg { width: 16px; height: 16px; flex-shrink: 0; } .nav-item.active { box-shadow: inset 0 -2px var(--primary); } }
 
 /* 0.6.1：管理页面统一的交互反馈。表格行、设置卡和状态块复用同一套抬升/发光语言。 */
 tbody tr { transition: background-color .2s, box-shadow .2s; }
@@ -732,3 +735,5 @@ tbody tr:hover .table-name { color: var(--primary-text); }
   background: var(--primary-soft);
   color: var(--primary-text);
 }
+
+.result-counts { display: block; margin-top: 3px; }

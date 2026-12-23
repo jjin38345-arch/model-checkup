@@ -570,6 +570,7 @@ def main(argv: list[str] | None = None) -> int:
         raise
     data_dir = (args.data_dir or default_data_dir()).expanduser().resolve()
     log_path = None
+    # 无控制台运行已在 create_app 前完成 stderr 重定向，诊断日志会复用同一轮换文件。
     if WINDOWED:
         try:
             log_path = _open_log(data_dir, early.getvalue() if early is not None else "")

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ArrowDownToLine, Check, FolderOpen, Globe2, LoaderCircle, LockKeyhole, Palette, Power, Server, Trash2, Type, Upload } from 'lucide-vue-next'
+import { ArrowDownToLine, Check, DatabaseBackup, FolderOpen, Globe2, LoaderCircle, LockKeyhole, Palette, Power, Server, Trash2, Type, Upload } from 'lucide-vue-next'
 import { api } from '../api'
 import { ACCENTS, type ThemeAccent } from '../theme'
 import type { AppPreferences, QuestionPack, RuntimeInfo } from '../types'
@@ -45,6 +45,33 @@ const proxyChanged = computed(() => preferences.value?.update_proxy_mode !== pro
   (proxyMode.value === 'custom' && preferences.value?.update_proxy_url !== proxyUrl.value.trim()))
 const canSavePassword = computed(() => !!oldPassword.value && newPassword.value.length >= 12 && /[A-Za-z]/.test(newPassword.value) && /[0-9]/.test(newPassword.value) && newPassword.value === repeatPassword.value)
 const canSavePort = computed(() => typeof port.value === 'number' && Number.isInteger(port.value) && port.value >= 1024 && port.value <= 65535 && port.value !== runtime.value?.port)
+const dataBusy = ref<'backup' | 'open' | null>(null)
+const dataError = ref('')
+async function downloadBackup() {
+  if (dataBusy.value) return
+  dataBusy.value = 'backup'; dataError.value = ''
+  try {
+    const response = await fetch(api.backupUrl(), { credentials: 'same-origin', cache: 'no-store' })
+    if (!response.ok) {
+      const body = await response.json().catch(() => null)
+      throw new Error(body?.detail || `备份导出失败（HTTP ${response.status}）`)
+    }
+    const disposition = response.headers.get('content-disposition') || ''
+    const filename = /filename="?([^";]+)"?/.exec(disposition)?.[1] || 'modelcheckup-backup.zip'
+    const url = URL.createObjectURL(await response.blob())
+    const link = document.createElement('a'); link.href = url; link.download = filename; link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    emit('notify', '一致性备份已导出，请按包含明文报告的私人数据妥善保管。')
+  } catch (error) { dataError.value = errorMessage(error) }
+  finally { dataBusy.value = null }
+}
+async function openDataDirectory() {
+  if (dataBusy.value) return
+  dataBusy.value = 'open'; dataError.value = ''
+  try { await api.openDataDir(); emit('notify', '已请求系统打开数据目录。') }
+  catch (error) { dataError.value = errorMessage(error) }
+  finally { dataBusy.value = null }
+}
 
 async function load() {
   loading.value = true
@@ -247,6 +274,16 @@ onMounted(load)
           <button class="button primary settings-save" :disabled="!proxyChanged || !!saving || (proxyMode === 'custom' && !proxyUrl.trim())"><LoaderCircle v-if="saving === 'proxy'" :size="16" class="spin" />保存联网设置</button>
         </form>
       </section>
+      <section class="panel data-settings">
+        <div class="panel-heading"><h2><DatabaseBackup :size="18" />数据与备份</h2><span class="small muted">{{ runtime.mode === 'docker' ? 'Docker 命名卷' : '本机目录' }}</span></div>
+        <div class="section-body stack-form">
+          <p class="small muted data-path">数据位置：<span class="mono">{{ runtime.data_dir }}</span></p>
+          <p class="field-hint">备份包含加密保存的 API 密钥配置和<strong>明文测试报告</strong>，不含当前会话、Cookie 或日志。请按私人数据妥善保管；恢复需按文档停服操作，不提供一键覆盖恢复。</p>
+          <p v-if="runtime.mode === 'docker'" class="field-hint">Docker 数据由命名卷管理，网页不能直接打开宿主机目录；请下载备份，或按文档使用受控卷流程。</p>
+          <div class="button-row"><button class="button primary" :disabled="!!dataBusy" @click="downloadBackup"><LoaderCircle v-if="dataBusy === 'backup'" :size="16" class="spin" /><DatabaseBackup v-else :size="16" />{{ dataBusy === 'backup' ? '正在生成…' : '导出一致性备份' }}</button><button v-if="runtime.can_open_data_dir" class="button" :disabled="!!dataBusy" @click="openDataDirectory"><FolderOpen :size="16" />{{ dataBusy === 'open' ? '正在打开…' : '打开数据目录' }}</button></div>
+          <p v-if="dataError" class="alert error" role="alert">{{ dataError }}</p>
+        </div>
+      </section>
       <section class="panel">
         <div class="panel-heading"><h2><Server :size="18" />服务端口</h2><span class="small muted">{{ runtime.mode === 'docker' ? 'Docker' : runtime.mode === 'native' ? 'Windows 免安装版' : '本地服务' }}</span></div>
         <div class="section-body stack-form">
@@ -297,7 +334,8 @@ onMounted(load)
 
 <style scoped>
 .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
-.theme-settings { grid-column: 1 / -1; }
+.theme-settings, .data-settings { grid-column: 1 / -1; }
+.data-path { overflow-wrap: anywhere; }
 .theme-settings .panel-heading > div { display: block; }
 .theme-settings .panel-heading p { margin-top: 3px; }
 .accent-current { margin-left: auto; color: var(--primary-text); background: var(--primary-soft); }

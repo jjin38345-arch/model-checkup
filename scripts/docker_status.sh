@@ -24,14 +24,13 @@ for v in $(docker volume ls -q); do
 done
 
 h "模型检测数据卷内容"
-# 用当前正在运行的模型检测镜像来读数据卷（不写死版本号）
-img="$(docker ps --filter name=model-bench --format '{{.Image}}' | head -n1)"
-[ -n "$img" ] || img="$(docker images local/model-bench --format '{{.Repository}}:{{.Tag}}' | head -n1)"
-if [ -n "$img" ]; then
-  docker run --rm --entrypoint sh -v model-bench_model_bench_data:/data:ro "$img" \
-    -c 'du -sh /data; ls -la /data' 2>/dev/null || echo "  无法读取（数据卷不存在）"
+# 只在已有运行容器内读取，绝不为了状态检查创建临时容器。
+container="$(docker ps --filter volume=model-bench_model_bench_data --format '{{.Names}}' | head -n1)"
+if [ -n "$container" ]; then
+  echo "  通过运行中的容器 $container 只读查看："
+  docker exec "$container" sh -c 'du -sh /data; ls -la /data' 2>/dev/null || echo "  无法读取（容器或数据目录不可用）"
 else
-  echo "  无法读取（没有模型检测镜像）"
+  echo "  跳过：没有正在运行且挂载该数据卷的容器；状态检查不会创建临时容器。"
 fi
 
 h "Docker 磁盘占用（RECLAIMABLE = 可回收）"

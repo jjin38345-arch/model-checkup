@@ -1,7 +1,7 @@
 import type { FingerprintResult, ResultStatus, RunStatus, TestResult } from './types'
 
 export const runLabels: Record<RunStatus, string> = {
-  queued: '排队中', running: '进行中', completed: '已完成', cancelled: '已取消', interrupted: '已中断',
+  queued: '排队中', running: '进行中', completed: '已完成', cancelled: '已取消', interrupted: '已中断', failed: '失败',
 }
 export const resultLabels: Record<ResultStatus, string> = {
   passed: '通过', failed: '未通过', error: '请求错误', unsupported: 'N/A · 不支持', review: '待评审', cancelled: '已取消', observed: '已观测',

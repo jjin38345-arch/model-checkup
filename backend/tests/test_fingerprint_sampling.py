@@ -198,6 +198,9 @@ def test_request_estimate_counts_nonfingerprint_retries_and_respects_cap(tmp_pat
                        judge=JudgeConfig(profile_id="fixture-judge", model="mock-judge"))
     assert runner._estimate(judged, [{"id": "case", "module": "svg", "manual": True, "scorer": "svg"}])["requests"] == 2
     assert runner._estimate(judged, [{"id": "case", "module": "svg", "manual": True, "scorer": "svg"}])["worst_requests"] == 4
+    html_preview = runner._estimate(judged, [{"id": "html", "module": "svg", "manual": True, "scorer": "html_anim"}])
+    assert html_preview["requests"] == 1 and html_preview["worst_requests"] == 2
+    assert any("HTML 动画不发送给裁判" in warning for warning in html_preview["warnings"])
 
     many = RunConfig(profile_id="fixture-profile", models=[f"m{index}" for index in range(8)],
                      case_ids=["fingerprint.modeltrace"], repeats=3)

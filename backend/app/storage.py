@@ -11,8 +11,9 @@ def utcnow():
 
 class Storage:
     def __init__(self, path: Path):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self.connection = sqlite3.connect(path, check_same_thread=False)
+        self.path = Path(path).resolve()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.connection = sqlite3.connect(self.path, check_same_thread=False)
         self.connection.row_factory = sqlite3.Row
         self.lock = threading.RLock()
         with self.lock:
@@ -30,6 +31,8 @@ class Storage:
                 CREATE TABLE IF NOT EXISTS schedules (
                     id TEXT PRIMARY KEY, document TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1
                 );
+                CREATE INDEX IF NOT EXISTS runs_status_created_idx
+                    ON runs(json_extract(document, '$.status'), json_extract(document, '$.created_at') DESC);
             """)
             self.connection.commit()
 
@@ -89,15 +92,81 @@ class Storage:
             return row[0] if row else 0
 
     def runs(self):
+        """兼容内部旧调用；列表页面应使用 run_page，避免解析整份报告。"""
         with self.lock:
             return [json.loads(row[0]) for row in self.connection.execute("SELECT document FROM runs ORDER BY rowid DESC LIMIT 200")]
 
+    @staticmethod
+    def _run_filters(status=None, query=None):
+        clauses, params = [], []
+        if status:
+            clauses.append("json_extract(r.document, '$.status')=?")
+            params.append(status)
+        if query:
+            # 只搜索摘要字段，不匹配回答、题面或内部配置；通配符按普通字符处理。
+            escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_").lower()
+            like = f"%{escaped}%"
+            fields = [
+                "r.id",
+                "coalesce(json_extract(r.document, '$.profile_name'), '')",
+                "coalesce(json_extract(r.document, '$.models'), '')",
+                "coalesce(p.name, '')",
+            ]
+            clauses.append("(" + " OR ".join(f"lower({field}) LIKE ? ESCAPE '\\'" for field in fields) + ")")
+            params.extend([like] * len(fields))
+        return (" WHERE " + " AND ".join(clauses) if clauses else ""), params
+
+    _RUN_JOIN = " FROM runs r LEFT JOIN profiles p ON p.id=json_extract(r.document, '$.config.profile_id')"
+
+    def run_ids(self, status=None, query=None, exclude_live=False):
+        where, params = self._run_filters(status, query)
+        if exclude_live:
+            where += (" AND " if where else " WHERE ") + "json_extract(r.document, '$.status') NOT IN ('queued','running')"
+        with self.lock:
+            rows = self.connection.execute(
+                "SELECT r.id" + self._RUN_JOIN + where + " ORDER BY json_extract(r.document, '$.created_at') DESC, r.rowid DESC",
+                params,
+            ).fetchall()
+            return [row["id"] for row in rows]
+
+    def run_page(self, limit=25, offset=0, status=None, query=None):
+        where, params = self._run_filters(status, query)
+        with self.lock:
+            total = self.connection.execute("SELECT COUNT(*)" + self._RUN_JOIN + where, params).fetchone()[0]
+            overall = self.connection.execute("SELECT COUNT(*), SUM(CASE WHEN json_extract(document, '$.status') IN ('queued','running') THEN 1 ELSE 0 END) FROM runs").fetchone()
+            rows = self.connection.execute(
+                """SELECT r.id, json_extract(r.document, '$.status') AS status,
+                       json_extract(r.document, '$.created_at') AS created_at,
+                       json_extract(r.document, '$.models') AS models,
+                       coalesce(json_extract(r.document, '$.total'), 0) AS total,
+                       coalesce(json_extract(r.document, '$.completed'), 0) AS completed,
+                       coalesce(json_extract(r.document, '$.profile_name'), p.name) AS profile_name,
+                       p.id IS NOT NULL AS profile_exists,
+                       json_extract(r.document, '$.protocol') AS protocol
+                """ + self._RUN_JOIN + where + " ORDER BY json_extract(r.document, '$.created_at') DESC, r.rowid DESC LIMIT ? OFFSET ?",
+                [*params, limit, offset],
+            ).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            try:
+                models = json.loads(item["models"] or "[]")
+            except (TypeError, ValueError):
+                models = []
+            item["models"] = models if isinstance(models, list) else []
+            item["profile_exists"] = bool(item["profile_exists"])
+            items.append(item)
+        return {"items": items, "total": total, "overall_total": overall[0], "live_total": overall[1] or 0, "limit": limit, "offset": offset}
+
     def interrupt_runs(self):
-        for run in self.runs():
-            if run["status"] in {"queued", "running"}:
-                run["status"] = "interrupted"
-                run["finished_at"] = utcnow()
-                self.save_run(run)
+        # 启动恢复只解析在途报告，不受旧列表 200 条上限影响。
+        with self.lock:
+            rows = self.connection.execute("SELECT document FROM runs WHERE json_extract(document, '$.status') IN ('queued','running')").fetchall()
+        for row in rows:
+            run = json.loads(row[0])
+            run["status"] = "interrupted"
+            run["finished_at"] = utcnow()
+            self.save_run(run)
 
     def delete_run(self, run_id):
         with self.lock, self.connection:
@@ -107,6 +176,27 @@ class Storage:
         with self.lock:
             rows = self.connection.execute("SELECT json_extract(document, '$.fingerprint_version') AS version, COUNT(*) AS count FROM runs GROUP BY version").fetchall()
             return {row["version"]: row["count"] for row in rows if row["version"]}
+
+    def backup_to(self, destination: Path):
+        """在当前数据目录创建独立、完整的一致性 SQLite 快照，不复制 WAL。"""
+        destination = Path(destination)
+        if destination.exists() or destination.is_symlink() or destination.parent.resolve() != self.path.parent:
+            raise ValueError("备份快照必须是指向当前数据目录内的新文件")
+        with self.lock:
+            target = sqlite3.connect(destination)
+            try:
+                target.execute("PRAGMA journal_mode=DELETE")
+                self.connection.backup(target)
+                result = target.execute("PRAGMA integrity_check").fetchone()[0]
+                if result != "ok":
+                    raise RuntimeError("SQLite 备份完整性检查失败")
+            except BaseException:
+                target.close()
+                destination.unlink(missing_ok=True)
+                raise
+            else:
+                target.close()
+        return destination
 
     def close(self):
         with self.lock:

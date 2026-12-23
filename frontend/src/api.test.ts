@@ -90,6 +90,25 @@ describe('同源 API 与内存 CSRF', () => {
     expect(JSON.parse(options?.body as string)).toEqual(patch)
     expect(setItem).not.toHaveBeenCalled()
   })
+  it('离线重判使用预览修订号，不会混入整份重测接口', async () => {
+    const preview = { revision: 7, scoring_version: 'rules-v2', eligible: 2, skipped: 1, changed: 1, items: [] }
+    const applied = { run: { id: 'run-1' }, summary: { eligible: 2, skipped: 1, changed: 1 } }
+    fetchMock.mockResolvedValueOnce(response(preview)).mockResolvedValueOnce(response(applied))
+    await expect(api.rescorePreview('run-1')).resolves.toEqual(preview)
+    await expect(api.rescore('run-1', 7)).resolves.toEqual(applied)
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/runs/run-1/rescore-preview')
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/runs/run-1/rescore')
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('POST')
+    expect(fetchMock.mock.calls[1]?.[1]?.body).toBe(JSON.stringify({ revision: 7 }))
+  })
+  it('历史列表发送服务端分页筛选，跨页选择使用轻量 ID 接口', async () => {
+    const page = { items: [], total: 201, overall_total: 201, live_total: 1, limit: 25, offset: 50 }
+    fetchMock.mockResolvedValueOnce(response(page)).mockResolvedValueOnce(response({ ids: ['old-id'], total: 1 }))
+    await expect(api.runs({ limit: 25, offset: 50, status: 'completed', query: '  mock-model  ' })).resolves.toEqual(page)
+    await expect(api.runIds({ status: 'completed', query: 'mock-model', excludeLive: true })).resolves.toEqual({ ids: ['old-id'], total: 1 })
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/runs?limit=25&offset=50&status=completed&q=mock-model')
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/runs/ids?status=completed&q=mock-model&exclude_live=true')
+  })
   it('删除题包与历史记录使用分别编码的本地路径', async () => {
     fetchMock.mockResolvedValueOnce(response({ csrf: 'restored' }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))

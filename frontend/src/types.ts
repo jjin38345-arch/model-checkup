@@ -32,12 +32,16 @@ export interface RunConfig {
 }
 export interface EffortLevels { levels: string[]; labels: Record<string, string>; messages: string[]; models: Record<string, string[]> }
 export interface Preview { requests: number; worst_requests?: number; max_output_tokens: number; estimated_input_tokens: number; warnings: string[] }
-export type RunStatus = 'queued' | 'running' | 'completed' | 'cancelled' | 'interrupted'
+export type RunStatus = 'queued' | 'running' | 'completed' | 'cancelled' | 'interrupted' | 'failed'
 export interface RunSummary {
   id: string; status: RunStatus; created_at: string; models: string[]; total: number; completed: number
   profile_name?: string | null; profile_exists?: boolean; protocol?: Protocol | null
   rerun_of?: string | { id: string } | null
 }
+export interface RunPage {
+  items: RunSummary[]; total: number; overall_total: number; live_total: number; limit: number; offset: number
+}
+export interface RunQuery { limit?: number; offset?: number; status?: string; query?: string }
 export type ResultStatus = 'passed' | 'failed' | 'error' | 'unsupported' | 'review' | 'cancelled' | 'observed'
 export type FingerprintEngineId = 'dubias' | 'modeltrace' | 'both'
 export interface TokenizerClassScore { id: string; series: string; lab: string; exact: number; related: number; matched: number; compared: number; note?: string | null }
@@ -62,11 +66,17 @@ export interface JudgeResult {
   model?: string; score?: number; reason?: string; error?: string
   [key: string]: unknown
 }
+export interface RescoreAudit {
+  at: string; source: string; scoring_version: string
+  previous: { status: ResultStatus; score: number | null; reason: string; scoring_version?: string }
+  current?: { status: ResultStatus; score: number | null; reason: string; scoring_version: string }
+}
 export interface TestResult {
   id: string; model: string; case_id: string; title: string; module: string
   status: ResultStatus; score: number | null; max_score: 100; answer: string; reason: string
   metrics: { first_event_ms?: number | null; first_text_ms?: number | null; total_ms?: number | null; input_tokens?: number | null; output_tokens?: number | null; tokens_per_second?: number | null }
   attempts?: unknown[]; artifact_url?: string; fingerprint?: FingerprintResult | null; judge?: JudgeResult | null; reviews?: unknown[]; repeat?: number; previous_errors?: string[]
+  scoring_version?: string; score_source?: string; last_rescore?: RescoreAudit; rescore_history?: RescoreAudit[]
   watermark_code?: string | null
   watermark_text_found?: boolean | null
   case_snapshot?: { messages?: { role: string; content: string | { type: string; text?: string; image_url?: { url: string } }[] }[]; expected?: unknown; scorer?: string; pack_version?: string; source?: string }
@@ -77,6 +87,12 @@ export interface RunDetail extends RunSummary {
   retry_history?: { at: string; items: number; endpoint: string; protocol: Protocol }[]
   fingerprint_engine?: FingerprintEngineId
   fingerprint_summary?: FingerprintRoundSummary[]
+  rescored_at?: string; rescore_history?: RescoreSummary[]
+}
+export interface RescoreSummary { at: string; source: string; scoring_version: string; eligible: number; skipped: number; changed: number; changed_ids: string[] }
+export interface RescorePreview {
+  revision: number; scoring_version: string; eligible: number; skipped: number; changed: number
+  items: { id: string; title: string; model: string; action: 'rescore' | 'skip'; old_status: ResultStatus; old_score: number | null; reason?: string; new_status?: ResultStatus; new_score?: number | null; new_reason?: string; changed?: boolean }[]
 }
 export interface RerunPreview {
   config: RunConfig
@@ -89,7 +105,7 @@ export interface RerunPreview {
   revision: string
 }
 export type ScheduleKind = 'run' | 'probe'
-export type ScheduleStatus = 'passed' | 'failed' | 'skipped_locked' | 'skipped_offline' | 'skipped_busy' | 'cancelled'
+export type ScheduleStatus = 'passed' | 'completed' | 'failed' | 'skipped_locked' | 'skipped_offline' | 'skipped_busy' | 'cancelled'
 export interface ScheduleResult {
   id?: string
   at: string
@@ -98,6 +114,7 @@ export interface ScheduleResult {
   error?: string | null
   total_ms?: number | null
   run_id?: string | null
+  result_counts?: Record<string, number>
 }
 export interface Schedule {
   id: string
@@ -114,6 +131,28 @@ export interface Schedule {
   model?: string | null
   config?: RunConfig | null
   history?: ScheduleResult[]
+  deleted_at?: string | null
+}
+export interface ScheduleConfirmation {
+  revision: string | null
+  config_hash: string
+  worst_requests: number
+  interval_minutes: number
+  accepted: boolean
+}
+export interface SchedulePreview {
+  kind: ScheduleKind
+  interval_minutes: number
+  config: RunConfig | { kind: 'probe'; profile_id: string; model: string }
+  requests: number
+  worst_requests: number
+  warnings: string[]
+  confirmation: ScheduleConfirmation
+  profile_name?: string | null
+  protocol?: Protocol
+  model?: string
+  pack_version?: string | null
+  fingerprint_version?: string | null
 }
 export interface ScheduleCreate {
   name: string
@@ -124,12 +163,14 @@ export interface ScheduleCreate {
   source_run_id?: string
   profile_id?: string
   model?: string
+  confirmation?: ScheduleConfirmation
 }
 export interface SchedulePatch {
   name?: string
   interval_minutes?: number
   enabled?: boolean
   max_results?: number
+  confirmation?: ScheduleConfirmation
 }
 export interface FingerprintRoundSummary {
   model: string; case_id: string; engine: 'dubias' | 'modeltrace'; rounds: number; decided: number
@@ -144,5 +185,5 @@ export interface FingerprintStatus {
 export interface DubiasCheck { status: 'current' | 'available' | 'error'; available: boolean; current: string; message: string; remote?: { built_at: string; models: number; sha256: string }; error_code?: string }
 export interface UpdateCheck { status: 'current' | 'available' | 'error'; commit: string | null; available: boolean; current: string; message: string; error_code?: string }
 export interface AppPreferences { font_size: 14 | 16 | 18 | 20; update_proxy_mode: 'system' | 'direct' | 'custom'; update_proxy_url: string; fingerprint_engine: FingerprintEngineId; tokenizer_probe: boolean }
-export interface RuntimeInfo { mode: 'docker' | 'native' | 'server'; port: number | null; can_change_port: boolean; can_quit?: boolean; port_help: string; data_dir: string }
+export interface RuntimeInfo { mode: 'docker' | 'native' | 'server'; port: number | null; can_change_port: boolean; can_quit?: boolean; can_open_data_dir?: boolean; port_help: string; data_dir: string }
 export interface QuestionPack { id: string; name: string; version: string; hash: string; cases_count: number }

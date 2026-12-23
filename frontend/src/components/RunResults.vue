@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowLeft, CheckCheck, CircleAlert, Clock3, Download, FileJson, LoaderCircle, Radio, RefreshCw, RotateCcw, Search, Square, ClipboardCheck, WifiOff } from 'lucide-vue-next'
-import type { Catalog, Profile, RerunPreview, ResultStatus, RunDetail } from '../types'
+import type { Catalog, Profile, RerunPreview, RescorePreview, ResultStatus, RunDetail } from '../types'
 import { api } from '../api'
 import { categoryComparison, dateTime, errorMessage, isLive, number, resultLabels, runLabels } from '../utils'
 import ModalDialog from './ModalDialog.vue'
@@ -52,6 +52,35 @@ async function startRerun() {
   catch (e) { if (own === rerunGeneration && !disposed) rerunError.value = errorMessage(e) }
   finally { if (own === rerunGeneration && !disposed) rerunStarting.value = false }
 }
+const rescorePreview = ref<RescorePreview | null>(null)
+const rescoreLoading = ref(false)
+const rescoreApplying = ref(false)
+const rescoreError = ref('')
+let rescoreGeneration = 0
+function closeRescoreDialog() { rescoreGeneration++; rescorePreview.value = null; rescoreLoading.value = false; rescoreApplying.value = false; rescoreError.value = '' }
+async function prepareRescore() {
+  if (rescoreLoading.value || !run.value || isLive(run.value.status)) return
+  const own = ++rescoreGeneration; rescoreLoading.value = true; rescoreError.value = ''; rescorePreview.value = null
+  try {
+    const preview = await api.rescorePreview(props.id)
+    if (own !== rescoreGeneration || disposed || !run.value || isLive(run.value.status)) return
+    rescorePreview.value = preview
+  } catch (e) { if (own === rescoreGeneration && !disposed) rescoreError.value = errorMessage(e) }
+  finally { if (own === rescoreGeneration && !disposed) rescoreLoading.value = false }
+}
+async function applyRescore() {
+  const snapshot = rescorePreview.value
+  if (!snapshot || rescoreApplying.value || !snapshot.eligible) return
+  const own = rescoreGeneration; rescoreApplying.value = true; rescoreError.value = ''
+  try {
+    const result = await api.rescore(props.id, snapshot.revision)
+    if (own !== rescoreGeneration || disposed) return
+    run.value = result.run
+    closeRescoreDialog()
+    emit('notify', `离线重判完成：${result.summary.eligible} 项可判，${result.summary.changed} 项结果变化，${result.summary.skipped} 项跳过；未请求模型。`)
+  } catch (e) { if (own === rescoreGeneration && !disposed) rescoreError.value = errorMessage(e) }
+  finally { if (own === rescoreGeneration && !disposed) rescoreApplying.value = false }
+}
 let source: EventSource | null = null
 let generation = 0
 let fetching = false
@@ -101,7 +130,7 @@ async function refresh() {
   }
 }
 watch(() => props.id, () => {
-  generation++; closeRerunDialog(); closeStream(); run.value = null; loading.value = true; modelFilter.value = ''; moduleFilter.value = ''; statusFilter.value = ''
+  generation++; closeRerunDialog(); closeRescoreDialog(); closeStream(); run.value = null; loading.value = true; modelFilter.value = ''; moduleFilter.value = ''; statusFilter.value = ''
   void refresh()
 }, { immediate: true })
 async function reviewed() { await refresh(); emit('notify', '人工评分已保存，对比分数已更新。') }
@@ -135,15 +164,17 @@ async function download(format: 'json' | 'csv') {
   } catch (e) { error.value = errorMessage(e) }
   finally { exportBusy.value = false }
 }
-onBeforeUnmount(() => { disposed = true; generation++; closeRerunDialog(); closeStream() })
+onBeforeUnmount(() => { disposed = true; generation++; closeRerunDialog(); closeRescoreDialog(); closeStream() })
 </script>
 
 <template>
   <section class="view">
     <button class="text-button back-link" @click="emit('back')"><ArrowLeft :size="16" />返回测试记录</button>
-    <header class="page-heading"><div><span class="eyebrow">EVALUATION REPORT</span><h1>检测结果 <span v-if="run" class="badge" :class="run.status">{{ runLabels[run.status] }}</span></h1><p v-if="run">{{ dateTime(run.created_at) }}<span class="dot-separator">·</span>{{ run.models.length }} 个模型<span class="dot-separator">·</span>记录 <span class="mono">{{ run.id.slice(0, 12) }}</span></p></div><div class="button-row"><button class="button" :disabled="exportBusy || !run" @click="download('json')"><FileJson :size="16" />JSON</button><button class="button" :disabled="exportBusy || !run" @click="download('csv')"><Download :size="16" />CSV</button><button v-if="run && !isLive(run.status)" class="button" :disabled="rerunLoading" @click="prepareRerun"><LoaderCircle v-if="rerunLoading" :size="16" class="spin" /><RotateCcw v-else :size="16" />{{ rerunLoading ? '正在预估…' : '整份重测' }}</button><button v-if="run && !isLive(run.status)" class="button" @click="emit('schedule', run.id)"><Clock3 :size="16" />设为定时测试</button><button v-if="run && !isLive(run.status) && retryable" class="button primary" @click="error = ''; retryOpen = true"><RotateCcw :size="16" />重试失败项（{{ retryable }}）</button><button v-if="run && isLive(run.status)" class="button danger-outline" @click="cancelOpen = true"><Square :size="14" />取消测试</button></div></header>
+    <header class="page-heading"><div><span class="eyebrow">EVALUATION REPORT</span><h1>检测结果 <span v-if="run" class="badge" :class="run.status">{{ runLabels[run.status] }}</span></h1><p v-if="run">{{ dateTime(run.created_at) }}<span class="dot-separator">·</span>{{ run.models.length }} 个模型<span class="dot-separator">·</span>记录 <span class="mono">{{ run.id.slice(0, 12) }}</span></p></div><div class="button-row"><button class="button" :disabled="exportBusy || !run" @click="download('json')"><FileJson :size="16" />JSON</button><button class="button" :disabled="exportBusy || !run" @click="download('csv')"><Download :size="16" />CSV</button><button v-if="run && !isLive(run.status)" class="button" :disabled="rescoreLoading" title="只使用已保存回答，不请求模型" @click="prepareRescore"><LoaderCircle v-if="rescoreLoading" :size="16" class="spin" /><ClipboardCheck v-else :size="16" />{{ rescoreLoading ? '正在预览…' : '离线重新判分' }}</button><button v-if="run && !isLive(run.status)" class="button" :disabled="rerunLoading" @click="prepareRerun"><LoaderCircle v-if="rerunLoading" :size="16" class="spin" /><RotateCcw v-else :size="16" />{{ rerunLoading ? '正在预估…' : '整份重测' }}</button><button v-if="run && !isLive(run.status)" class="button" @click="emit('schedule', run.id)"><Clock3 :size="16" />设为定时测试</button><button v-if="run && !isLive(run.status) && retryable" class="button primary" @click="error = ''; retryOpen = true"><RotateCcw :size="16" />重试失败项（{{ retryable }}）</button><button v-if="run && isLive(run.status)" class="button danger-outline" @click="cancelOpen = true"><Square :size="14" />取消测试</button></div></header>
     <div v-if="error && !cancelOpen && !retryOpen" class="alert error" role="alert"><CircleAlert :size="18" /><span>{{ error }}</span><button class="text-button" @click="refresh">重试</button></div>
     <div v-if="run && rerunSourceId(run.rerun_of)" class="alert warning rerun-origin"><span>此报告由整份重测生成，来源报告：</span><button class="text-button mono" @click="emit('openRun', rerunSourceId(run.rerun_of))">{{ rerunSourceId(run.rerun_of) }}</button></div>
+    <div v-if="run?.rescored_at" class="alert success"><ClipboardCheck :size="17" /><span>此报告已于 {{ dateTime(run.rescored_at) }} 使用 {{ run.scoring_version }} 离线重判；原始回答未改变。</span></div>
+    <div v-if="rescoreError && !rescorePreview" class="alert error" role="alert"><CircleAlert :size="17" /><span>{{ rescoreError }}</span><button class="text-button" @click="rescoreError = ''">关闭</button></div>
     <div v-if="rerunError && !rerunPreview" class="alert error" role="alert"><CircleAlert :size="17" /><span>{{ rerunError }}</span><button class="text-button" @click="rerunError = ''">关闭</button></div>
     <div v-if="loading && !run" class="panel empty-state"><LoaderCircle class="spin" :size="27" /><p>正在读取检测记录…</p></div>
     <template v-if="run">
@@ -155,6 +186,14 @@ onBeforeUnmount(() => { disposed = true; generation++; closeRerunDialog(); close
       <details class="panel run-config"><summary>本次运行配置与版本</summary><dl class="summary-list"><div><dt>指纹数据版本</dt><dd class="mono">{{ run.fingerprint_version }}</dd></div><div><dt>每题重复 / 并发</dt><dd>{{ run.config.repeats }} / {{ run.config.concurrency }}</dd></div><div><dt>单次输出上限 / 上下文规模</dt><dd>{{ number(run.config.max_output_tokens) }} / {{ number(run.config.context_size) }} tokens</dd></div><div><dt>裁判模型</dt><dd>{{ run.config.judge?.model || '未启用' }}</dd></div><div v-if="run.config.watermark_code"><dt>鹈鹕校验码</dt><dd class="mono">{{ run.config.watermark_code }}（{{ run.config.watermark?.mode === 'custom' ? '自定义' : '随机生成' }}）</dd></div><div v-if="run.config.reasoning_effort && Object.keys(run.config.reasoning_effort).length"><dt>推理档位</dt><dd>{{ Object.entries(run.config.reasoning_effort).map(([m, e]) => `${m}=${e}`).join('，') }}</dd></div></dl></details>
       <p class="page-footnote">分数描述本次测试表现，不是 IQ 或模型身份保证。导出包含模型回答及评审，分享前请检查敏感内容。</p>
     </template>
+    <ModalDialog v-if="rescorePreview" title="确认离线重新判分？" :busy="rescoreApplying" wide @close="closeRescoreDialog">
+      <p>只使用报告中已保存的回答、题面与参考答案，按 <strong>{{ rescorePreview.scoring_version }}</strong> 重新评分。<strong>不会请求任何模型，也不会改变原始回答。</strong></p>
+      <div class="run-stats"><div><span>可重判</span><strong>{{ rescorePreview.eligible }}</strong></div><div><span>预计变化</span><strong>{{ rescorePreview.changed }}</strong></div><div><span>跳过</span><strong>{{ rescorePreview.skipped }}</strong></div></div>
+      <p class="small muted">人工、指纹、测速、裁判、作品、专用检测、请求错误、取消、不支持及截断或工具闭环失败的项目保留原结果。每次重判都会追加前后状态、分数、理由、时间和来源。</p>
+      <details class="nested-details"><summary>查看逐项处理与跳过原因</summary><div class="table-wrap"><table><thead><tr><th>题目 / 模型</th><th>处理</th><th>预览结果</th></tr></thead><tbody><tr v-for="item in rescorePreview.items" :key="item.id"><td><strong>{{ item.title }}</strong><span class="cell-sub mono">{{ item.model }}</span></td><td><span class="badge" :class="item.action === 'skip' ? 'neutral' : item.changed ? 'review' : 'success'">{{ item.action === 'skip' ? '跳过' : item.changed ? '将变化' : '重判，结果不变' }}</span></td><td v-if="item.action === 'skip'" class="muted">{{ item.reason }}</td><td v-else>{{ resultLabels[item.old_status] }} → {{ item.new_status ? resultLabels[item.new_status] : '—' }}<span class="cell-sub">{{ item.new_reason }}</span></td></tr></tbody></table></div></details>
+      <div v-if="rescoreError" class="alert error" role="alert">{{ rescoreError }}</div>
+      <template #footer><button class="button" :disabled="rescoreApplying" @click="closeRescoreDialog">取消</button><button class="button primary" :disabled="rescoreApplying || !rescorePreview.eligible" @click="applyRescore"><LoaderCircle v-if="rescoreApplying" :size="16" class="spin" /><ClipboardCheck v-else :size="16" />确认离线重判 {{ rescorePreview.eligible }} 项</button></template>
+    </ModalDialog>
     <ModalDialog v-if="rerunPreview" title="确认整份重测？" :busy="rerunStarting" wide @close="closeRerunDialog">
       <p>将根据此报告快照重新提交整份任务；新报告会单独保存，原报告不会被覆盖。</p>
       <dl class="confirmation-list rerun-confirmation"><div><dt>模型 / 题目 / 重复</dt><dd>{{ rerunPreview.config.models.length }} 个模型 × {{ rerunPreview.config.case_ids.length }} 道题 × {{ rerunPreview.config.repeats }} 次 = <strong>{{ rerunTaskCount }}</strong> 个任务</dd></div><div><dt>预计请求数 / 输出上限</dt><dd><strong>{{ number(rerunPreview.preview.worst_requests ?? rerunPreview.preview.requests) }}</strong> 次最坏尝试<template v-if="rerunPreview.preview.worst_requests && rerunPreview.preview.worst_requests !== rerunPreview.preview.requests">（基础请求 {{ number(rerunPreview.preview.requests) }} 次，不含补采或重试）</template> · 每项输出上限 {{ number(rerunPreview.config.max_output_tokens) }} tokens，全部任务合计上限约 {{ number(rerunPreview.preview.max_output_tokens || rerunPreview.config.max_output_tokens) }} tokens（按基础请求估算，不含重发、补采）</dd></div><div><dt>模型档位</dt><dd><span v-for="model in rerunPreview.config.models" :key="model" class="rerun-model-level"><span class="mono">{{ model }}</span>：{{ rerunEfforts[model] || "默认（不指定）" }}</span></dd></div><div v-if="rerunHasWatermark"><dt>校验码模式</dt><dd>{{ rerunWatermarkLabel }}</dd></div><div><dt>密钥 / 协议 / 地址</dt><dd>{{ rerunPreview.profile_name || "未记录" }} · {{ rerunPreview.protocol }} · <span class="mono break-word">{{ rerunPreview.endpoint }}</span></dd></div><div><dt>题包 / 指纹库版本</dt><dd class="mono break-word">{{ rerunPreview.pack_version }} / {{ rerunPreview.fingerprint_version || '未使用' }}</dd></div></dl>

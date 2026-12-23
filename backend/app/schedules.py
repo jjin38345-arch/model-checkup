@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
+import json
+import logging
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
@@ -16,8 +19,19 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .gateway import Gateway, GatewayError
 from .runner import RunConfig, redact
+from .diagnostics import log_internal_error
 
 MAX_SCHEDULES = 50
+LOGGER = logging.getLogger(__name__)
+
+
+class ScheduleConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: str | None = Field(default=None, max_length=128)
+    config_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    worst_requests: int = Field(strict=True, ge=1, le=240)
+    interval_minutes: int = Field(strict=True, ge=5, le=10080)
+    accepted: bool = Field(default=False, strict=True)
 
 
 def _clean_name(value: str) -> str:
@@ -37,6 +51,7 @@ class ScheduleCreateBody(BaseModel):
     source_run_id: str | None = Field(default=None, max_length=100)
     profile_id: str | None = Field(default=None, max_length=100)
     model: str | None = Field(default=None, max_length=512)
+    confirmation: ScheduleConfirmation | None = None
 
     @field_validator("name")
     @classmethod
@@ -74,6 +89,7 @@ class ScheduleUpdateBody(BaseModel):
     interval_minutes: int | None = Field(default=None, strict=True, ge=5, le=10080)
     enabled: bool | None = Field(default=None, strict=True)
     max_results: int | None = Field(default=None, strict=True, ge=1, le=200)
+    confirmation: ScheduleConfirmation | None = None
 
     @field_validator("name")
     @classmethod
@@ -140,7 +156,7 @@ class ScheduleService:
         return None
 
     @staticmethod
-    def _entry(now, status, reason=None, error=None, total_ms=None, run_id=None):
+    def _entry(now, status, reason=None, error=None, total_ms=None, run_id=None, result_counts=None):
         entry = {"id": secrets.token_hex(8), "at": now.isoformat(), "status": status}
         if reason:
             entry["reason"] = reason
@@ -153,6 +169,8 @@ class ScheduleService:
                 pass
         if run_id:
             entry["run_id"] = run_id
+        if result_counts:
+            entry["result_counts"] = dict(result_counts)
         return entry
 
     def _finish(self, schedule_id, entry):
@@ -174,9 +192,88 @@ class ScheduleService:
             doc["last_status"] = status
         return self._mutate(schedule_id, change)
 
+    @staticmethod
+    def _hash_config(value) -> str:
+        encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+    def _source_config(self, source_run_id, session):
+        if session is not None:
+            preview = self.runner.rerun_preview(source_run_id, session)
+        else:
+            config = self.runner.rerun_config(source_run_id).model_dump(mode="json")
+            preview = {"config": config, "revision": None}
+        config = copy.deepcopy(preview["config"])
+        config["watermark_code"] = None
+        return config, preview
+
+    def _preview(self, doc, session, interval_minutes):
+        if doc["kind"] == "run":
+            config, source = self._source_config(doc["source_run_id"], session)
+            estimate = self.runner.preview(RunConfig.model_validate(config))
+            revision = source.get("revision")
+            warnings = list(estimate.get("warnings") or [])
+            result = {
+                "kind": "run", "config": config, "revision": revision,
+                "profile_name": source.get("profile_name"), "protocol": source.get("protocol"),
+                "pack_version": source.get("pack_version"), "fingerprint_version": source.get("fingerprint_version"),
+            }
+        else:
+            profile = self.storage.profile(doc.get("profile_id") or "")
+            if not profile:
+                raise ValueError("密钥配置不存在")
+            config = {"kind": "probe", "profile_id": profile["id"], "model": doc["model"]}
+            estimate = {"requests": 1, "worst_requests": 1}
+            revision = None
+            warnings = ["每次执行只发送一条短消息；锁定、离线或任务繁忙时跳过，不补跑。"]
+            result = {"kind": "probe", "config": config, "profile_name": profile["name"], "protocol": profile["protocol"], "model": doc["model"]}
+        config_hash = self._hash_config(config)
+        result.update({
+            "interval_minutes": interval_minutes,
+            "requests": estimate["requests"],
+            "worst_requests": estimate["worst_requests"],
+            "warnings": warnings,
+            "confirmation": {
+                "revision": revision, "config_hash": config_hash,
+                "worst_requests": estimate["worst_requests"],
+                "interval_minutes": interval_minutes, "accepted": False,
+            },
+        })
+        return result
+
+    def _validated_preview(self, doc, confirmation, interval_minutes, session):
+        if confirmation is None or not confirmation.accepted:
+            raise ValueError("启用定时计划前，请先查看请求量并明确确认费用风险")
+        preview = self._preview(doc, session, interval_minutes)
+        expected = preview["confirmation"]
+        actual = confirmation.model_dump()
+        if any(actual.get(key) != expected.get(key) for key in ("revision", "config_hash", "worst_requests", "interval_minutes")):
+            raise ValueError("计划配置或预估已变化，请重新预览并确认")
+        return preview
+
+    def preview_create(self, body: ScheduleCreateBody, session):
+        if session is not None and not self.vault.is_active(session):
+            raise ValueError("会话已失效，请重新解锁")
+        doc = {"kind": body.kind, "source_run_id": body.source_run_id, "profile_id": body.profile_id, "model": body.model}
+        return self._preview(doc, session, body.interval_minutes)
+
+    def preview_update(self, schedule_id, body: ScheduleUpdateBody, session):
+        doc = self.storage.schedule(schedule_id)
+        if not doc or doc.get("deleted_at"):
+            raise ValueError("定时计划不存在")
+        if session is not None and not self.vault.is_active(session):
+            raise ValueError("会话已失效，请重新解锁")
+        updated = copy.deepcopy(doc)
+        for key in ("name", "max_results", "interval_minutes", "enabled"):
+            value = getattr(body, key)
+            if value is not None:
+                updated[key] = value
+        return self._preview(updated, session, updated["interval_minutes"])
+
     def create(self, body: ScheduleCreateBody, session=None):
-        if len(self.storage.schedules()) >= MAX_SCHEDULES:
-            raise ValueError(f"最多保留 {MAX_SCHEDULES} 个定时计划，请先删除不用的计划")
+        active_count = sum(not doc.get("deleted_at") for doc in self.storage.schedules())
+        if active_count >= MAX_SCHEDULES:
+            raise ValueError(f"最多保留 {MAX_SCHEDULES} 个定时计划，请先归档不用的计划")
         if session is not None and not self.vault.is_active(session):
             raise ValueError("会话已失效，请重新解锁")
         now = self._now()
@@ -195,15 +292,7 @@ class ScheduleService:
             "history": [],
         }
         if body.kind == "run":
-            if session is not None:
-                preview = self.runner.rerun_preview(body.source_run_id, session)
-                config = preview["config"]
-            else:
-                config = self.runner.rerun_config(body.source_run_id).model_dump(mode="json")
-            if session is not None and body.enabled:
-                self.runner.preview(RunConfig.model_validate(config))
-            config = copy.deepcopy(config)
-            config["watermark_code"] = None
+            config, _ = self._source_config(body.source_run_id, session)
             doc["source_run_id"] = body.source_run_id
             doc["config"] = config
         else:
@@ -214,6 +303,10 @@ class ScheduleService:
                 self.vault.decrypt_profile(session, body.profile_id)
             doc["profile_id"] = body.profile_id
             doc["model"] = body.model
+        if body.enabled:
+            validated = self._validated_preview(doc, body.confirmation, body.interval_minutes, session)
+            if body.kind == "run":
+                doc["config"] = validated["config"]
         doc["_rev"] = 1
         self.storage.save_schedule(doc)
         self._wake.set()
@@ -236,6 +329,8 @@ class ScheduleService:
 
     def in_use(self, profile_id):
         for doc in self.storage.schedules():
+            if doc.get("deleted_at"):
+                continue
             if doc.get("kind") == "probe" and doc.get("profile_id") == profile_id:
                 return True
             config = doc.get("config") or {}
@@ -279,13 +374,22 @@ class ScheduleService:
             except Exception:
                 pass
 
-    async def update(self, schedule_id, body: ScheduleUpdateBody):
-        if not self.storage.schedule(schedule_id):
+    async def update(self, schedule_id, body: ScheduleUpdateBody, session=None):
+        stored = self.storage.schedule(schedule_id)
+        if not stored or stored.get("deleted_at"):
             raise ValueError("定时计划不存在")
         changes = body.model_dump(exclude_unset=True, exclude_none=True)
+        changes.pop("confirmation", None)
         if not changes:
             raise ValueError("没有可更新的计划设置")
         now = self._now()
+        effective = copy.deepcopy(stored)
+        for key in ("name", "max_results", "interval_minutes", "enabled"):
+            if key in changes:
+                effective[key] = changes[key]
+        interval_changed = "interval_minutes" in changes and effective["interval_minutes"] != stored.get("interval_minutes")
+        needs_confirmation = bool(effective.get("enabled")) and (not stored.get("enabled") or interval_changed)
+        validated = self._validated_preview(effective, body.confirmation, effective["interval_minutes"], session) if needs_confirmation else None
 
         cancel = False
 
@@ -296,6 +400,8 @@ class ScheduleService:
             for key in ("name", "max_results", "interval_minutes", "enabled"):
                 if key in changes:
                     doc[key] = changes[key]
+            if validated and doc.get("kind") == "run":
+                doc["config"] = copy.deepcopy(validated["config"])
             enabled = bool(doc.get("enabled"))
             if not enabled:
                 doc["next_run_at"] = None
@@ -320,10 +426,21 @@ class ScheduleService:
         return self._public(current)
 
     async def delete(self, schedule_id):
-        if not self.storage.schedule(schedule_id):
+        doc = self.storage.schedule(schedule_id)
+        if not doc or doc.get("deleted_at"):
             raise ValueError("定时计划不存在")
         await self._cancel_schedule_execution(schedule_id)
-        self.storage.delete_schedule(schedule_id)
+        now = self._now().isoformat()
+
+        def archive(current):
+            current["enabled"] = False
+            current["next_run_at"] = None
+            current["deleted_at"] = now
+            current["updated_at"] = now
+
+        archived = self._mutate(schedule_id, archive)
+        if not archived:
+            raise ValueError("定时计划更新冲突，请稍后重试")
         self._wake.set()
 
     async def cancel_owner(self, owner):
@@ -401,8 +518,13 @@ class ScheduleService:
                 run = self.storage.run(run_id)
                 if run is None:
                     raise RuntimeError("测试记录不存在")
+                results = run.get("results") or []
+                result_counts = {}
+                for item in results:
+                    key = item.get("status") or "unknown"
+                    result_counts[key] = result_counts.get(key, 0) + 1
                 if run.get("status") == "completed":
-                    status = "passed"
+                    status = "completed"
                     reason = "整份测试已完成，请在报告中查看逐题结果"
                     error = None
                 elif run.get("status") == "cancelled":
@@ -413,8 +535,8 @@ class ScheduleService:
                     status = "failed"
                     reason = "整份测试未正常完成，请查看报告或错误信息"
                     error = run.get("error") or f"记录状态：{run.get('status')}"
-                total_ms = sum((r.get("metrics") or {}).get("total_ms") or 0 for r in run.get("results", []))
-                self._finish(schedule_id, self._entry(self._now(), status, reason=reason, error=error, total_ms=total_ms, run_id=run_id))
+                total_ms = sum((r.get("metrics") or {}).get("total_ms") or 0 for r in results)
+                self._finish(schedule_id, self._entry(self._now(), status, reason=reason, error=error, total_ms=total_ms, run_id=run_id, result_counts=result_counts))
             else:
                 profile = self.storage.profile(plan.get("profile_id") or "")
                 if not profile:
@@ -434,14 +556,15 @@ class ScheduleService:
                 except Exception:
                     pass
             try:
-                self._finish(schedule_id, self._entry(self._now(), "cancelled", reason="计划被暂停、编辑、删除、锁定或服务关闭，本次运行已取消", run_id=run_id))
+                self._finish(schedule_id, self._entry(self._now(), "cancelled", reason="计划被暂停、编辑、归档、锁定或服务关闭，本次运行已取消", run_id=run_id))
             except Exception:
                 pass
             raise
         except GatewayError as error:
             self._finish(schedule_id, self._entry(self._now(), "failed", reason="模型探活失败", error=redact(str(error), [key])[:1500]))
         except Exception as error:
-            self._finish(schedule_id, self._entry(self._now(), "failed", reason="定时执行未完成", error=redact(str(error), [key])[:1500]))
+            log_internal_error("定时计划执行异常", error, schedule_id=schedule_id, kind=kind)
+            self._finish(schedule_id, self._entry(self._now(), "failed", reason="定时执行未完成", error="内部处理失败；详情见本地诊断日志"))
 
     def _claim(self, schedule_id, now, next_at):
         def change(doc):
@@ -454,7 +577,7 @@ class ScheduleService:
             while True:
                 now = self._now()
                 due = [doc for doc in self.storage.schedules()
-                       if doc.get("enabled") and doc.get("next_run_at") and self._parse(doc["next_run_at"]) <= now]
+                       if not doc.get("deleted_at") and doc.get("enabled") and doc.get("next_run_at") and self._parse(doc["next_run_at"]) <= now]
                 if not due:
                     return
                 due.sort(key=lambda doc: self._parse(doc["next_run_at"]))
@@ -493,7 +616,7 @@ class ScheduleService:
         now = self._now()
         values = []
         for doc in self.storage.schedules():
-            if doc.get("enabled") and doc.get("next_run_at"):
+            if not doc.get("deleted_at") and doc.get("enabled") and doc.get("next_run_at"):
                 try:
                     delta = (self._parse(doc["next_run_at"]) - now).total_seconds()
                     values.append(max(0.0, delta))
@@ -511,8 +634,8 @@ class ScheduleService:
                     await self.tick()
                 except asyncio.CancelledError:
                     raise
-                except Exception:
-                    pass
+                except Exception as error:
+                    log_internal_error("定时调度循环单次处理异常", error)
                 if self._closing:
                     break
                 try:
@@ -521,7 +644,8 @@ class ScheduleService:
                     pass
         except asyncio.CancelledError:
             return
-        except Exception:
+        except Exception as error:
+            log_internal_error("定时调度循环退出异常", error)
             return
 
     def start(self):
