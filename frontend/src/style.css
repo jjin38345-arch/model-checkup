@@ -59,7 +59,7 @@ strong { font-weight: 600; }
 svg { flex-shrink: 0; vertical-align: middle; }
 button, a, input, select, textarea { transition: background-color .18s, border-color .18s, color .18s, transform .16s, box-shadow .18s; }
 .button:not(:disabled):active, .text-button:not(:disabled):active { transform: scale(.98); }
-input:not([type="checkbox"]):not([type="file"]), select, textarea {
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea {
   display: block; width: 100%; min-width: 0; border: 1px solid var(--border-strong); border-radius: 10px; color: var(--text);
   background: var(--surface); padding: 9px 11px; line-height: calc(20px * var(--font-scale, 1)); min-height: 40px;
 }
@@ -68,7 +68,7 @@ input:disabled, select:disabled, textarea:disabled { background: var(--surface-s
 select { padding-right: 25px; text-overflow: ellipsis; }
 textarea { resize: vertical; }
 label:not(.case-option):not(.model-option):not(.consent):not(.compare-chip):not(.switch-label):not(.accent-option) { display: block; font-size: calc(13px * var(--font-scale, 1)); font-weight: 500; margin-bottom: 7px; }
-input[type="checkbox"] { width: 15px; height: 15px; flex: 0 0 15px; margin: 0; accent-color: var(--primary); cursor: pointer; vertical-align: middle; }
+input[type="checkbox"]:not(:where(.visually-hidden, .switch)), input[type="radio"]:not(:where(.visually-hidden)) { width: 15px; height: 15px; flex: 0 0 15px; margin: 0; accent-color: var(--primary); cursor: pointer; vertical-align: middle; }
 pre { font-family: ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-size: calc(12px * var(--font-scale, 1)); line-height: 1.8; }
 .mono { font-family: ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, monospace; font-size: .93em; font-variant-numeric: tabular-nums; }
 .muted { color: var(--muted); }
@@ -84,6 +84,7 @@ pre { font-family: ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, mo
 .dot-separator { padding: 0 9px; color: var(--muted); }
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 8px 14px; border: 1px solid var(--border-strong); border-radius: 11px; background: var(--surface); font-size: calc(13px * var(--font-scale, 1)); line-height: calc(20px * var(--font-scale, 1)); font-weight: 550; white-space: nowrap; }
 .button:hover:not(:disabled) { transform: translateY(-1px); background: var(--surface-subtle); border-color: var(--muted); box-shadow: 0 5px 12px color-mix(in srgb, var(--text) 9%, transparent); }
+.button { transition: background-color .2s, border-color .2s, color .2s, transform .2s cubic-bezier(.2,.75,.25,1), box-shadow .22s; }
 .button.primary { background: linear-gradient(135deg, var(--primary), color-mix(in srgb, var(--primary) 84%, #000)); border-color: var(--primary); color: var(--on-primary); box-shadow: 0 6px 16px color-mix(in srgb, var(--primary) 24%, transparent); }
 .button.primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); box-shadow: 0 9px 22px color-mix(in srgb, var(--primary) 30%, transparent), 0 0 0 3px color-mix(in srgb, var(--primary) 10%, transparent); }
 .button.danger { background: var(--danger); border-color: var(--danger); color: var(--on-primary); }
@@ -142,8 +143,10 @@ pre { font-family: ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, mo
 .brand strong { display: block; font-size: calc(17px * var(--font-scale, 1)); font-weight: 650; letter-spacing: .4px; }
 .brand small { display: block; margin-top: 4px; color: var(--muted); font-size: calc(10px * var(--font-scale, 1)); letter-spacing: .65px; }
 .nav-label { margin: 31px 11px 10px; color: var(--muted); font-size: calc(10px * var(--font-scale, 1)); letter-spacing: 1px; }
-.nav-item { display: flex; align-items: center; gap: 10px; padding: 10px 11px; min-height: 42px; margin-bottom: 3px; border-radius: 10px; color: var(--muted); font-size: calc(13px * var(--font-scale, 1)); border: 1px solid transparent; transition: background-color .18s, color .18s, border-color .18s; }
+.nav-item { display: flex; align-items: center; gap: 10px; padding: 10px 11px; min-height: 42px; margin-bottom: 3px; border-radius: 10px; color: var(--muted); font-size: calc(13px * var(--font-scale, 1)); border: 1px solid transparent; transition: transform .22s cubic-bezier(.2,.75,.25,1), background-color .18s, color .18s, border-color .18s, box-shadow .18s; }
 .nav-item:hover { transform: translateX(3px); color: var(--text); background: var(--surface-subtle); }
+.nav-item svg { transition: transform .22s cubic-bezier(.2,.75,.25,1); }
+@media (min-width: 801px) { .nav-item:hover svg { transform: scale(1.12); } }
 .nav-item.active { transform: translateX(2px); color: var(--primary-text); background: var(--selected); font-weight: 600; border-color: color-mix(in srgb, var(--primary) 12%, transparent); box-shadow: inset 3px 0 var(--primary); }
 .nav-chevron { margin-left: auto; }
 .sidebar-bottom { margin-top: auto; padding: 18px 10px 0; }
@@ -656,7 +659,6 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-subtle) 70%, trans
   .confirmation-list > div { grid-template-columns: 67px minmax(0, 1fr); gap: 10px; }
   .toast { bottom: 15px; padding: 10px 12px; width: max-content; }
 }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } .button:hover:not(:disabled), .button:not(:disabled):active, .text-button:not(:disabled):active, .dashboard-stat:hover, .dashboard-stat:active, .nav-item:hover, .nav-item.active, .icon-button:hover:not(:disabled), .model-option:hover, .model-option:active, .module-card > summary:active, .module-card > summary:hover, .brand:hover .brand-mark, .run-row:hover, .run-row:hover .run-mark, .run-row:hover .run-arrow, .dashboard-stat:hover .stat-icon, .dashboard-stat:hover .stat-arrow, .dashboard-panel:hover .panel-icon, .step-heading:hover .step-number, .run-summary:hover, .result-summary:hover, .result-summary:hover .result-status-marker, .history-stats > div:hover, .history-stats > div:hover .small-icon, .text-button:hover:not(:disabled) svg { transform: none !important; } }
 /* 窄屏顶栏改为静态贴顶后无需毛玻璃合成。 */
 @media (max-width: 560px) { .topbar { backdrop-filter: none; } }
 /* 设置页：单个复选框行 */
@@ -685,9 +687,6 @@ tbody tr:hover .table-name { color: var(--primary-text); }
 .pack-list li:hover { transform: translateX(3px); background: var(--surface-subtle); box-shadow: inset 3px 0 var(--primary); }
 .update-check:hover > svg { transform: rotate(-10deg) scale(1.12); }
 .update-check > svg { transition: transform .22s; }
-@media (prefers-reduced-motion: reduce) { tbody tr:hover .small-icon, .settings-grid .panel:hover, .schedule-list .panel:hover, .fingerprint-current:hover, .update-check:hover, .version-panel:hover, .fingerprint-current:hover .fingerprint-emblem, .history-stats > div:hover, .pack-list li:hover, .update-check:hover > svg { transform: none !important; } }
-@media (prefers-reduced-motion: reduce) { .common-grid .common-test:hover, .common-grid .common-test:hover::after { transform: none !important; } }
-@media (prefers-reduced-motion: reduce) { .hero-sheen, .dashboard-hero::before { animation-name: none !important; } }
 
 /* 0.6.2：模型候选是独立 Teleport 浮层，不受 dialog 裁剪和 sticky 页脚挤压。
    top-layer Popover 的 UA 规则含 inset:0/margin:auto/overflow:auto，必须显式复位；
@@ -737,3 +736,24 @@ tbody tr:hover .table-name { color: var(--primary-text); }
 }
 
 .result-counts { display: block; margin-top: 3px; }
+
+
+/* 侧栏「本地服务已连接」小绿点柔和呼吸光晕（专属类，不影响其他静态状态点）。 */
+@keyframes status-breathe { 0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 18%, transparent); opacity: 1; } 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--success) 0%, transparent); opacity: .82; } }
+.status-dot-live { animation: status-breathe 2.6s ease-in-out infinite; }
+
+/* 动态特效偏好：off 与「跟随系统且系统减少动画」共用同一份关闭规则；on 明确排除在外。 */
+:root[data-motion="off"] *, :root[data-motion="off"] *::before, :root[data-motion="off"] *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important; transition-duration: .01ms !important; transition-delay: 0s !important; scroll-behavior: auto !important; }
+:root[data-motion="off"] .spin { animation: none !important; }
+:root[data-motion="off"] .button:hover:not(:disabled), :root[data-motion="off"] .button:not(:disabled):active, :root[data-motion="off"] .text-button:not(:disabled):active, :root[data-motion="off"] .dashboard-stat:hover, :root[data-motion="off"] .dashboard-stat:active, :root[data-motion="off"] .nav-item:hover, :root[data-motion="off"] .nav-item.active, :root[data-motion="off"] .icon-button:hover:not(:disabled), :root[data-motion="off"] .model-option:hover, :root[data-motion="off"] .model-option:active, :root[data-motion="off"] .module-card > summary:active, :root[data-motion="off"] .module-card > summary:hover, :root[data-motion="off"] .brand:hover .brand-mark, :root[data-motion="off"] .run-row:hover, :root[data-motion="off"] .run-row:hover .run-mark, :root[data-motion="off"] .run-row:hover .run-arrow, :root[data-motion="off"] .dashboard-stat:hover .stat-icon, :root[data-motion="off"] .dashboard-stat:hover .stat-arrow, :root[data-motion="off"] .dashboard-panel:hover .panel-icon, :root[data-motion="off"] .step-heading:hover .step-number, :root[data-motion="off"] .run-summary:hover, :root[data-motion="off"] .result-summary:hover, :root[data-motion="off"] .result-summary:hover .result-status-marker, :root[data-motion="off"] .history-stats > div:hover, :root[data-motion="off"] .history-stats > div:hover .small-icon, :root[data-motion="off"] .text-button:hover:not(:disabled) svg, :root[data-motion="off"] tbody tr:hover .small-icon, :root[data-motion="off"] .settings-grid .panel:hover, :root[data-motion="off"] .schedule-list .panel:hover, :root[data-motion="off"] .fingerprint-current:hover, :root[data-motion="off"] .update-check:hover, :root[data-motion="off"] .version-panel:hover, :root[data-motion="off"] .fingerprint-current:hover .fingerprint-emblem, :root[data-motion="off"] .pack-list li:hover, :root[data-motion="off"] .update-check:hover > svg, :root[data-motion="off"] .common-grid .common-test:hover, :root[data-motion="off"] .common-grid .common-test:hover::after, :root[data-motion="off"] .nav-item:hover svg, :root[data-motion="off"] .status-dot-live { transform: none !important; }
+:root[data-motion="off"] .hero-sheen, :root[data-motion="off"] .dashboard-hero::before { animation-name: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="on"]) .coverage-chevron { transition: none; }
+  :root:not([data-motion="on"]) .accent-option:hover, :root:not([data-motion="on"]) .accent-option:active { transform: none !important; }
+  :root:not([data-motion="on"]) *, :root:not([data-motion="on"]) *::before, :root:not([data-motion="on"]) *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important; transition-duration: .01ms !important; transition-delay: 0s !important; scroll-behavior: auto !important; }
+  :root:not([data-motion="on"]) .spin { animation: none !important; }
+  :root:not([data-motion="on"]) .button:hover:not(:disabled), :root:not([data-motion="on"]) .button:not(:disabled):active, :root:not([data-motion="on"]) .text-button:not(:disabled):active, :root:not([data-motion="on"]) .dashboard-stat:hover, :root:not([data-motion="on"]) .dashboard-stat:active, :root:not([data-motion="on"]) .nav-item:hover, :root:not([data-motion="on"]) .nav-item.active, :root:not([data-motion="on"]) .icon-button:hover:not(:disabled), :root:not([data-motion="on"]) .model-option:hover, :root:not([data-motion="on"]) .model-option:active, :root:not([data-motion="on"]) .module-card > summary:active, :root:not([data-motion="on"]) .module-card > summary:hover, :root:not([data-motion="on"]) .brand:hover .brand-mark, :root:not([data-motion="on"]) .run-row:hover, :root:not([data-motion="on"]) .run-row:hover .run-mark, :root:not([data-motion="on"]) .run-row:hover .run-arrow, :root:not([data-motion="on"]) .dashboard-stat:hover .stat-icon, :root:not([data-motion="on"]) .dashboard-stat:hover .stat-arrow, :root:not([data-motion="on"]) .dashboard-panel:hover .panel-icon, :root:not([data-motion="on"]) .step-heading:hover .step-number, :root:not([data-motion="on"]) .run-summary:hover, :root:not([data-motion="on"]) .result-summary:hover, :root:not([data-motion="on"]) .result-summary:hover .result-status-marker, :root:not([data-motion="on"]) .history-stats > div:hover, :root:not([data-motion="on"]) .history-stats > div:hover .small-icon, :root:not([data-motion="on"]) .text-button:hover:not(:disabled) svg, :root:not([data-motion="on"]) tbody tr:hover .small-icon, :root:not([data-motion="on"]) .settings-grid .panel:hover, :root:not([data-motion="on"]) .schedule-list .panel:hover, :root:not([data-motion="on"]) .fingerprint-current:hover, :root:not([data-motion="on"]) .update-check:hover, :root:not([data-motion="on"]) .version-panel:hover, :root:not([data-motion="on"]) .fingerprint-current:hover .fingerprint-emblem, :root:not([data-motion="on"]) .pack-list li:hover, :root:not([data-motion="on"]) .update-check:hover > svg, :root:not([data-motion="on"]) .common-grid .common-test:hover, :root:not([data-motion="on"]) .common-grid .common-test:hover::after, :root:not([data-motion="on"]) .nav-item:hover svg, :root:not([data-motion="on"]) .status-dot-live { transform: none !important; }
+  :root:not([data-motion="on"]) .hero-sheen, :root:not([data-motion="on"]) .dashboard-hero::before { animation-name: none !important; }
+}
+:root[data-motion="off"] .coverage-chevron { transition: none; }
+:root[data-motion="off"] .accent-option:hover, :root[data-motion="off"] .accent-option:active { transform: none !important; }

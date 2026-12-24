@@ -67,6 +67,7 @@ scripts/                  打包、升级、发布脚本
 ## 指纹引擎
 
 - 在「指纹库」页选择 Dubias（默认）、ModelTrace 或两个都跑（存为设置项 `fingerprint_engine`）；每次测试开始时固定引擎和数据版本，补测时版本不同会拒绝。
+- 界面动效偏好存于浏览器本地 `localStorage` 键 `model-checkup-motion`（`system` / `on` / `off`，默认 `system`），由 `frontend/public/boot-theme.js` 在首屏恢复为 `<html data-motion>`；`style.css` 的减少动态效果规则只对 `off` 或 `system` + 系统减少动画生效（同时清零动画/过渡延迟并停止 `.spin` 旋转，保留文字状态）。
 - Dubias 数据更新只下载 `bundle.json` 和检测器分片（jsDelivr → 国内镜像 → lm.ikale.io 依次尝试），校验 SHA-256 并跑离线自检后才启用；程序内置的版本随程序升级。
 - `backend/tests/dubias_conformance.json` 是上游 SDK 的一致性用例，换新的内置数据时要同步更新它和 `vendor/dubias/provenance.json`。
 - 作品类题目可在题包里设 `timeout_seconds`（秦始皇 3600、鹈鹕 1800、糖果 900），同时放宽整次请求和读取间隔的超时；这类超时不自动重发。

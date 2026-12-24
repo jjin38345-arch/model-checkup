@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ArrowDownToLine, Check, DatabaseBackup, FolderOpen, Globe2, LoaderCircle, LockKeyhole, Palette, Power, Server, Trash2, Type, Upload } from 'lucide-vue-next'
+import { ArrowDownToLine, Check, DatabaseBackup, FolderOpen, Globe2, LoaderCircle, LockKeyhole, Palette, Power, Server, Sparkles, Trash2, Type, Upload } from 'lucide-vue-next'
 import { api } from '../api'
 import { ACCENTS, type ThemeAccent } from '../theme'
+import { MOTION_OPTIONS, type MotionPreference } from '../motion'
 import type { AppPreferences, QuestionPack, RuntimeInfo } from '../types'
 import { errorMessage } from '../utils'
 import ModalDialog from './ModalDialog.vue'
 import PasswordRules from './PasswordRules.vue'
 
-const props = defineProps<{ accent: ThemeAccent }>()
+const props = defineProps<{ accent: ThemeAccent; motion?: MotionPreference }>()
 const emit = defineEmits<{
   accentChanged: [accent: ThemeAccent]
+  motionChanged: [motion: MotionPreference]
   settingsSaved: [preferences: AppPreferences]
   catalogChanged: []
   locked: []
@@ -40,6 +42,8 @@ const newPassword = ref('')
 const repeatPassword = ref('')
 const port = ref<number | ''>('')
 const targetPack = ref<QuestionPack | null>(null)
+const motionValue = computed(() => props.motion ?? 'system')
+function changeMotion(value: MotionPreference) { emit('motionChanged', value) }
 const fontChanged = computed(() => preferences.value?.font_size !== fontSize.value)
 const proxyChanged = computed(() => preferences.value?.update_proxy_mode !== proxyMode.value ||
   (proxyMode.value === 'custom' && preferences.value?.update_proxy_url !== proxyUrl.value.trim()))
@@ -254,6 +258,17 @@ onMounted(load)
             <button class="button primary" :disabled="!fontChanged || !!saving"><LoaderCircle v-if="saving === 'font'" :size="16" class="spin" />应用字号</button>
           </div>
           <p v-if="fontError" class="field-error" role="alert">{{ fontError }}</p>
+          <div class="motion-setting">
+            <span class="motion-label" id="motion-setting-label"><Sparkles :size="14" />动态特效</span>
+            <div class="motion-options" role="radiogroup" aria-labelledby="motion-setting-label">
+              <label v-for="option in MOTION_OPTIONS" :key="option.value" class="motion-option" :class="{ selected: motionValue === option.value }">
+                <input type="radio" name="settings-motion" :value="option.value" :checked="motionValue === option.value" @change="changeMotion(option.value)" />
+                <span class="motion-option-copy"><strong>{{ option.label }}</strong><small>{{ option.description }}</small></span>
+                <Check v-if="motionValue === option.value" :size="14" class="motion-check" aria-hidden="true" />
+              </label>
+            </div>
+            <p class="field-hint">只影响这台浏览器里的显示效果，不影响测试和后台运行。</p>
+          </div>
         </form>
       </section>
       <section class="panel">
@@ -336,6 +351,19 @@ onMounted(load)
 .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
 .theme-settings, .data-settings { grid-column: 1 / -1; }
 .data-path { overflow-wrap: anywhere; }
+.motion-setting { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
+.motion-label { display: flex; align-items: center; gap: 6px; margin-bottom: 9px; color: var(--text); font-size: calc(13px * var(--font-scale, 1)); font-weight: 500; }
+.motion-options { display: grid; gap: 8px; }
+.motion-option { position: relative; display: flex; align-items: flex-start; gap: 9px; margin: 0 !important; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); cursor: pointer; font-weight: 400 !important; transition: background-color .2s, border-color .2s, box-shadow .2s; }
+.motion-option:hover { border-color: color-mix(in srgb, var(--primary) 32%, var(--border)); background: var(--surface-subtle); }
+.motion-option.selected { border-color: color-mix(in srgb, var(--primary) 55%, var(--border)); background: linear-gradient(135deg, var(--surface), var(--primary-soft)); box-shadow: 0 4px 12px color-mix(in srgb, var(--primary) 8%, transparent); }
+.motion-option input { width: 15px !important; height: 15px !important; min-height: 0 !important; flex: none; margin: 3px 0 0 !important; padding: 0; border: 0; background: none; accent-color: var(--primary); }
+.motion-option-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
+.motion-option-copy strong { color: var(--text); font-size: calc(12px * var(--font-scale, 1)); font-weight: 600; }
+.motion-option-copy small { color: var(--muted); font-size: calc(11px * var(--font-scale, 1)); line-height: 1.45; }
+.motion-check { flex: none; margin-top: 2px; color: var(--primary-text); }
+.motion-option:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+.motion-option input:focus-visible { outline: none; }
 .theme-settings .panel-heading > div { display: block; }
 .theme-settings .panel-heading p { margin-top: 3px; }
 .accent-current { margin-left: auto; color: var(--primary-text); background: var(--primary-soft); }
@@ -360,7 +388,6 @@ onMounted(load)
 @media (max-width: 980px) { .accent-options { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .accent-options { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; padding: 14px; } .accent-hint { padding-inline: 14px; } }
 @media (max-width: 340px) { .accent-options { grid-template-columns: minmax(0, 1fr); } }
-@media (prefers-reduced-motion: reduce) { .accent-option:hover, .accent-option:active { transform: none !important; } }
 .settings-inline { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
 .settings-inline > p { flex: 1 1 160px; }
 .settings-save { margin-top: 12px; }

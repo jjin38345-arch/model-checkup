@@ -72,5 +72,4 @@ const officialNotes = computed(() => props.models.flatMap(model => {
 .coverage-evidence strong { color: var(--text); }
 .coverage-evidence ul { margin: 5px 0 0; padding-left: 18px; }
 .coverage-evidence a { color: var(--primary-text); text-decoration: underline; text-underline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) { .coverage-chevron { transition: none; } }
 </style>
