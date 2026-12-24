@@ -1,6 +1,6 @@
 # 模型检测 · Model Checkup
 
-本地运行的大模型测试工具。填入 Base URL 和 API Key，一次跑完能力题、行为指纹、兼容性和测速，结果分项给出，不合成一个“IQ 分”。内置 Dubias 基线可识别 GPT、Claude、Gemini、Grok、DeepSeek、Qwen、GLM、Kimi 等 16 个家族的 84 个模型；当前参考库以「指纹库」页面为准。
+本地运行的大模型测试工具。填入 Base URL 和 API Key，一次跑完能力题、行为指纹、兼容性和测速，结果分项给出，不合成一个“IQ 分”。内置 Dubias 基线可识别 GPT、Claude、Gemini、Grok、DeepSeek、Qwen、GLM、Kimi、Mistral 等 17 个家族的 89 个模型；当前参考库以「指纹库」页面为准。
 
 [下载最新版](https://github.com/jjin38345-arch/model-checkup/releases/latest) · [快速上手](#快速上手) · [功能](#功能) · [支持的模型](#支持检测的模型) · [更新日志](CHANGELOG.md) · [反馈问题](https://github.com/jjin38345-arch/model-checkup/issues)
 
@@ -12,7 +12,7 @@
 - **常用四项一键测** —— 鹈鹕骑车动画、模型行为指纹、经典糖果题、gpt-6.3-astra专用检测；秦始皇复杂场景耗时长、费用高，放在「其他测试」里按需选
 - **28 个测试项目** —— 推理、数学、幻觉、协议兼容、测速、SVG 绘图、看图、代码阅读、长上下文；客观题可改标题、题面和答案，随时恢复原题
 - **gpt-6.3-astra专用检测** —— 发一次 reasoning effort=disabled 的请求，被拒绝即疑似降智路由；单次请求、不用等生成，型号和参数可改（思路来自 [@awe0_io](https://x.com/awe0_io)）
-- **行为指纹** —— 默认用 [Dubias](https://github.com/Ikaleio/dubias) 参考库（16 个家族、84 个模型），也可选 [ModelTrace](https://github.com/xqy2006/ModelTrace) 或两个都跑；在「指纹库」页一键切换；多轮测试自动汇总一致率，可选分词器探测
+- **行为指纹** —— 默认用 [Dubias](https://github.com/Ikaleio/dubias) 参考库（17 个家族、89 个模型），也可选 [ModelTrace](https://github.com/xqy2006/ModelTrace) 或两个都跑；在「指纹库」页一键切换；多轮测试自动汇总一致率，可选分词器探测
 - **作品直接看** —— SVG 图片和 HTML 动画在报告里直接展示；静态 SVG 可人工打分或让另一个模型当裁判，HTML 动画只进行人工评审；慢作品题可调最长等待时间（1–120 分钟）
 - **鹈鹕校验码水印 · 推理档位** —— 鹈鹕动画可要求在画面右下角显示随机或自定义校验码，报告提示静态文字匹配情况，画面显示请看预览；开始页可按模型选择推理档位（不同模型支持的档位不同）
 - **测试连接（探活）** —— 给某个模型发一条 "hi"，几秒看出接口通不通、模型回不回，并记下最近一次结果；测试中可以随时关闭取消
@@ -30,32 +30,33 @@
 
 **能力题、兼容性、测速、作品类测试**：任何兼容 OpenAI Chat Completions、OpenAI Responses 或 Anthropic Messages 协议的模型都能测，包括中转站和本地部署的模型。
 
-**行为指纹（判断接口背后可能是哪个模型）**：只能识别参考库里收录的模型。下表是内置 Dubias 基线（2026-12-18 版，评分内核 SDK 0.4.0），共 16 个家族、84 个模型；在线更新或切换版本后的实际覆盖以「指纹库」页面为准，不要求本表随在线更新自动变化。近期模型加粗，较早的型号已折叠到表格下方：
+**行为指纹（判断接口背后可能是哪个模型）**：只能识别参考库里收录的模型。下表是内置 Dubias 基线（2026-12-22 版，评分内核 SDK 0.4.0），共 17 个家族、89 个模型；在线更新或切换版本后的实际覆盖以「指纹库」页面为准，不要求本表随在线更新自动变化。重点近期型号加粗，较早的型号已折叠到表格下方：
 
 | 家族 | 数量 | 近期模型 |
 |---|---:|---|
-| GPT | 13 | **`gpt-6.3-astra`**、**`gpt-6.2-astra`**、**`gpt-6.2-sol`**、`gpt-6-astra`、`gpt-6-sol`、`gpt-6-luna` |
-| Claude | 13 | **`claude-fable-5.2`**、**`claude-opus-5.5`**、**`claude-sonnet-5.5`**、**`claude-haiku-5.5`**、`claude-opus-5`、`claude-fable-5.1`、`claude-sonnet-5` |
-| Gemini | 12 | **`gemini-helium`**、**`gemini-4-neon`**、**`gemini-4-hydrogen`**、**`gemini-4-argon`**、**`gemini-4-carbon`**、`gemini-3.8-flash`、`gemini-3.7-flash` |
-| DeepSeek | 8 | **`deepseek-v4.1-flash-1214`**、**`deepseek-v4.1-flash-1017`**、**`deepseek-v4.1-flash`**、`deepseek-v4-pro`、`deepseek-v4-pro-0813` |
-| Qwen（通义千问） | 6 | **`qwen4-max`**、**`qwen4-35b-a3b`**、`qwen3.8-max-0902`、`qwen3.8-omni-flash` |
-| GLM（智谱） | 5 | **`glm-5.4`**、`glm-5.3-flashx`、`glm-5.3-flash` |
-| Kimi（月之暗面） | 3 | **`kimi-k3.1-pro`**、`kimi-k3`、`kimi-k2.8-preview` |
-| MiMo（小米） | 4 | **`mimo-v2.6-pro`**、**`mimo-v2.6-flash`**、`mimo-v2.5-pro`、`mimo-v2.5` |
-| Muse | 5 | **`muse-ember-1.1`**、`muse-ember`、`muse-wonder` |
-| Hunyuan（混元） | 3 | **`hy4-flash`**、`hy4`、`hy4-preview` |
-| Seed（字节跳动） | 3 | **`seed-2.1-turbo`**、`seed-2.0-lite`、`seed-2.0-mini` |
-| Step（阶跃） | 2 | **`step-5`**、`step-5-preview` |
-| MiniMax | 2 | **`minimax-m4`**、`minimax-m3.1-flash` |
-| Grok | 3 | **`grok-4.7`**、`grok-4.6`、`grok-4.5` |
+| GPT | 13 | `gpt-6-luna`、`gpt-6-sol`、`gpt-6-astra`、**`gpt-6.2-sol`**、**`gpt-6.2-astra`**、**`gpt-6.3-astra`** |
+| Claude | 15 | `claude-sonnet-4.6`、`claude-sonnet-5`、`claude-opus-5`、`claude-fable-5.1`、**`claude-opus-5.5`**、**`claude-sonnet-5.5`**、**`claude-haiku-5.5`**、**`claude-fable-5.2`**、**`claude-opus-5.6`**、**`claude-sonnet-5.6`** |
+| Gemini | 12 | `gemini-3.7-flash`、`gemini-3.8-flash`、**`gemini-4-carbon`**、**`gemini-4-argon`**、**`gemini-4-hydrogen`**、**`gemini-4-neon`**、**`gemini-helium`** |
+| DeepSeek | 8 | **`deepseek-v4.1-flash`**、`deepseek-v4-pro-0813`、`deepseek-v4-pro`、**`deepseek-v4.1-flash-1017`**、**`deepseek-v4.1-flash-1214`** |
+| Qwen（通义千问） | 6 | `qwen3.8-max-0902`、`qwen3.8-omni-flash`、**`qwen4-max`**、**`qwen4-35b-a3b`** |
+| GLM（智谱） | 5 | `glm-5.3-flashx`、`glm-5.3-flash`、**`glm-5.4`** |
+| Kimi（月之暗面） | 4 | `kimi-k3`、`kimi-k2.8-preview`、**`kimi-k3.1-pro`**、**`kimi-k3.2-flash`** |
+| MiMo（小米） | 4 | `mimo-v2.5`、`mimo-v2.5-pro`、**`mimo-v2.6-flash`**、**`mimo-v2.6-pro`** |
+| Muse | 5 | **`muse-wonder`**、**`muse-ember`**、**`muse-ember-1.1`** |
+| Hunyuan（混元） | 3 | `hy4-preview`、`hy4`、**`hy4-flash`** |
+| Seed（字节跳动） | 3 | `seed-2.0-mini`、`seed-2.0-lite`、**`seed-2.1-turbo`** |
+| Step（阶跃） | 2 | `step-5-preview`、**`step-5`** |
+| MiniMax | 2 | `minimax-m3.1-flash`、**`minimax-m4`** |
+| Grok | 3 | `grok-4.5`、`grok-4.6`、**`grok-4.7`** |
 | SWE | 1 | `swe-2.1` |
 | Amazon Ergo | 1 | `ergo-1.0` |
+| Mistral | 2 | **`mistral-5-flash`**、**`mistral-5-nano`** |
 
 <details>
 <summary>较早的模型（按家族折叠）</summary>
 
 - **GPT**：`gpt-6.1-terra`、`gpt-5.6-sol`、`gpt-5.6-terra`、`gpt-5.6-luna`、`gpt-5.5`、`gpt-5.4`、`gpt-4o`
-- **Claude**：`claude-fable-5`、`claude-opus-4.8`、`claude-opus-4.7`、`claude-opus-4.6`、`claude-sonnet-4.6`、`claude-haiku-4.5`
+- **Claude**：`claude-fable-5`、`claude-opus-4.8`、`claude-opus-4.7`、`claude-opus-4.6`、`claude-haiku-4.5`
 - **Gemini**：`gemini-3.6-flash`、`gemini-3.5-flash`、`gemini-3.5-flash-lite`、`gemini-3.1-pro-preview`、`gemini-2.5-pro`
 - **DeepSeek**：`deepseek-v4-flash`、`deepseek-v4-flash-0731`、`deepseek-v3.2`
 - **Qwen**：`qwen3.8-27b`、`qwen3.8-flash`
@@ -67,7 +68,7 @@
 
 - 参考库可以在「指纹库」页面在线更新，更新后收录的模型以页面显示为准。
 - 不在库里的模型，Dubias 也会给出一个「最像」的候选，所以排名不能当作身份证明。
-- 选用 ModelTrace 引擎时只覆盖 GPT 和 Claude 两个家族（22 个模型），库外模型会直接拒判。
+- 选用 ModelTrace 引擎时只覆盖 GPT 和 Claude 两个家族（23 个模型，含 `gpt-6.3-astra`），库外模型会直接拒判。
 - 分词器探测（可选）收录 62 类开源分词器，用来核对上游的分词器是否和所填模型相符。
 
 ## 截图
@@ -88,7 +89,7 @@
 
 <p align="center"><img src="docs/images/report.png" alt="检测结果：专用检测、糖果题、Dubias 行为指纹与离线重新判分入口；连接和标识已脱敏" width="560"></p>
 
-截图均为 0.7.0 界面的脱敏合成演示（mock-astra-6.3 等演示名称），不是任何真实模型的实测成绩。
+截图均为 0.7.x 界面的脱敏合成演示（mock-astra-6.3 等演示名称），不是任何真实模型的实测成绩。
 
 ## 赞助
 

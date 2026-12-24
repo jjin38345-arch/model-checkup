@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from vendor.modeltrace.validation import (
-    ALGORITHM, BANK_SCHEMA, BUNDLED_BANK, BUNDLED_SHA256, CODE_COMMIT,
+    ALGORITHM, BANK_SCHEMA, BUNDLED_BANK, BUNDLED_COMMIT, BUNDLED_SHA256, CODE_COMMIT,
     COMMIT_RE, MAX_BANK_BYTES, MAX_BUNDLE_BYTES, REPOSITORY, SCORE_NOTE,
     SHA_RE, VERSION_RE, BankValidationError, decode_base64, obj, require,
     strict_json, timestamp, validated_bank,
@@ -241,7 +241,7 @@ def _commit(value: str) -> str:
     return value
 
 
-def make_bundle(raw: bytes, commit: str = CODE_COMMIT) -> dict:
+def make_bundle(raw: bytes, commit: str = BUNDLED_COMMIT) -> dict:
     """Build an offline import example from complete upstream JSON bytes."""
     _commit(commit)
     require(type(raw) is bytes and len(raw) <= MAX_BANK_BYTES, "Bank size limit exceeded")
@@ -341,9 +341,41 @@ class FingerprintStore:
             if not self.pointer.exists():
                 raw = self._read_bytes(BUNDLED_BANK, MAX_BANK_BYTES)
                 require(hashlib.sha256(raw).hexdigest() == BUNDLED_SHA256, "Bundled bank checksum mismatch")
-                self._install(raw, CODE_COMMIT, "bundled")
+                self._install(raw, BUNDLED_COMMIT, "bundled")
             else:
-                self._active_manifest()  # Never silently overwrite corrupt existing state.
+                active = self._active_manifest()  # Never silently overwrite corrupt existing state.
+                followed = self.root / "bundled-followed.json"
+                last_followed = ""
+                if followed.exists():
+                    try:
+                        meta = strict_json(self._read_bytes(followed, 2048), 2048)
+                        if type(meta) is dict and type(meta.get("sha256")) is str and SHA_RE.fullmatch(meta["sha256"]):
+                            last_followed = meta["sha256"]
+                    except (OSError, ValueError):
+                        last_followed = ""
+                if (active["origin"] == "bundled" and active["sha256"] != BUNDLED_SHA256
+                        and last_followed != BUNDLED_SHA256):
+                    # Follow the program's new bundled default at most once per bundled build, and only
+                    # when the user has not manually switched to an online/offline version. A manual switch
+                    # back afterwards is respected across restarts.
+                    try:
+                        raw = self._read_bytes(BUNDLED_BANK, MAX_BANK_BYTES)
+                        require(hashlib.sha256(raw).hexdigest() == BUNDLED_SHA256, "Bundled bank checksum mismatch")
+                        self._install(raw, BUNDLED_COMMIT, "bundled")
+                    except (OSError, ValueError):
+                        # Best-effort default migration: never block startup when the previous active build is intact.
+                        return
+                    temporary_marker = self.root / f".bundled-followed-{uuid.uuid4().hex}.tmp"
+                    try:
+                        _write_fsynced(temporary_marker, _json_bytes({"sha256": BUNDLED_SHA256}))
+                        os.replace(temporary_marker, followed)
+                    except OSError:
+                        pass  # Bookkeeping marker failure must never block startup after a successful switch.
+                    finally:
+                        try:
+                            temporary_marker.unlink(missing_ok=True)
+                        except OSError:
+                            pass
 
     @contextmanager
     def _locked(self):

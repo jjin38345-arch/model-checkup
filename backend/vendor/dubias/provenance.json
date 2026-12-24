@@ -3,7 +3,7 @@
   "code_commit": "103600fbfaab6fc03487810d52a11ab918a3ee0b",
   "code_commit_date": "2026-12-18T18:53:11Z",
   "license": "MIT (Copyright (c) 2026 xqy2006)",
-  "data_built_at": "2026-12-18T17:45:14.810Z",
+  "data_built_at": "2026-12-22T07:32:45.044Z",
   "detector_schema": "shared-detector-v2",
   "data_schema": "lmfpd-data-v1",
   "files": {
@@ -65,8 +65,9 @@
     },
     "data/shared_detector.bin": {
       "upstream_path": "data/shared_detector.bin",
-      "upstream_git_blob_sha1": "d3c546f4794ad544a0544235ef71f8e960fad048",
-      "vendored_sha256": "fcb574e118f6ed1a5d60594284125d9fa9c69ff1dc286b7b94fd7bf162646fd2"
+      "upstream_git_blob_sha1": "093977f2109f835a92df8a9dbc63ba6a3950e202",
+      "vendored_sha256": "3910a6041914fdcee18b55bbd7e210a1d59164087365d81e934023549a8b0a82",
+      "data_commit": "18aa67f4e0f2d6b19841a2a8bc2d4918a7d97f35"
     },
     "data/tokenizer_bank.json": {
       "upstream_path": "data/tokenizer_bank.json",
@@ -74,8 +75,9 @@
       "vendored_sha256": "6dbf15a693deabfc36c4dfab9da64e9cdeee518f54eecf9cc69567ff5af26723"
     },
     "data/bundle.json": {
-      "upstream": "npm lmfpd-data@0.0.1797620023779 bundle.json (same build as data/unified_bank.json built_at 2026-12-18T17:45:14.810Z)",
-      "vendored_sha256": "80817d1ef617d289a254adc0d12939c9b1d7ab322c6e1a3f0449b66a4f0d718a"
+      "upstream": "npm lmfpd-data@0.0.1797940686959 bundle.json (data commit 18aa67f4e0f2d6b19841a2a8bc2d4918a7d97f35, built_at 2026-12-22T07:32:45.044Z)",
+      "vendored_sha256": "2a21b5f395e41fdcc8926a0f53c63d7925e930b6a3de255b8ee845febe1d980b",
+      "data_commit": "18aa67f4e0f2d6b19841a2a8bc2d4918a7d97f35"
     },
     "tokenizer.py": {
       "ported_from": [
@@ -89,5 +91,6 @@
   },
   "local_adapter": "__init__.py, app/dubias_store.py and app/fingerprint.py are local adapters. Data updates replace only bundle.json + shared_detector.bin, never Python code.",
   "checksum_note": "SHA256 and SHA-1 Git blob IDs provide traceability, not digital signatures or model identity authentication.",
-  "data_source": "npm lmfpd-data@0.0.1797620023779 (bundle.json built_at 2026-12-18T17:45:14.810Z)"
+  "data_source": "npm lmfpd-data@0.0.1797940686959 (bundle.json built_at 2026-12-22T07:32:45.044Z); shared_detector.bin from Ikaleio/dubias@18aa67f4e0f2d6b19841a2a8bc2d4918a7d97f35 data/shared_detector.bin (byte-identical)",
+  "data_commit": "18aa67f4e0f2d6b19841a2a8bc2d4918a7d97f35"
 }

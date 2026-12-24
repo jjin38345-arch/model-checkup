@@ -19,10 +19,11 @@ from . import fingerprint as upstream
 from . import v6_portable as vp
 
 CODE_COMMIT = "09a0ae5009d943aa6cb5dd3c914b83b7e70826ac"
+BUNDLED_COMMIT = "3e0d96665e4597767b8d33d73f83c78642923473"
 REPOSITORY = "xqy2006/ModelTrace"
 ALGORITHM = "absolute_dominance_v6.portable.1"
 BANK_SCHEMA = "absolute-dominance-v6-bank"
-BUNDLED_SHA256 = "77e3a4b469ffdd8de4a546cc790cf71b72caf6e3de777ccb82e2ce9d39b697f7"
+BUNDLED_SHA256 = "8d5484b9e67df606d9bf00e59525be43c03386760176a13c42d92d37f723334a"
 BUNDLED_BANK = Path(__file__).with_name("data") / "unified_bank.json"
 MAX_BANK_BYTES = 16 * 1024 * 1024
 MAX_BUNDLE_BYTES = 23 * 1024 * 1024

@@ -18,10 +18,12 @@
       "vendored_sha256": "238afb57e498990742f84b9ce6167b4e256ac06104a9938ce953bc41c14bea51"
     },
     "data/unified_bank.json": {
-      "upstream_git_blob_sha1": "c58e68e8c9dcd44300ddd83a34ccb3ab704b93ed",
-      "sha256": "77e3a4b469ffdd8de4a546cc790cf71b72caf6e3de777ccb82e2ce9d39b697f7"
+      "upstream_git_blob_sha1": "895838cab3a7ff64a443e1cb40c891abe3f9a4d9",
+      "sha256": "8d5484b9e67df606d9bf00e59525be43c03386760176a13c42d92d37f723334a"
     }
   },
   "local_adapter": "validation.py, app/fingerprint.py and app/fingerprint_updates.py are local adapters. Data updates never replace vendored Python.",
-  "checksum_note": "SHA256 and Git blob IDs provide traceability, not digital signatures or model identity authentication."
+  "checksum_note": "SHA256 and Git blob IDs provide traceability, not digital signatures or model identity authentication.",
+  "bundled_data_commit": "3e0d96665e4597767b8d33d73f83c78642923473",
+  "bundled_data_built_at": "2026-12-23T06:52:19.315977+00:00"
 }

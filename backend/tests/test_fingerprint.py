@@ -22,7 +22,7 @@ from app import fingerprint_updates as updates
 from vendor.modeltrace import fingerprint as upstream
 from vendor.modeltrace import validation
 from vendor.modeltrace.validation import (
-    ALGORITHM, BUNDLED_BANK, BUNDLED_SHA256, CODE_COMMIT, MAX_BANK_BYTES,
+    ALGORITHM, BUNDLED_BANK, BUNDLED_COMMIT, BUNDLED_SHA256, CODE_COMMIT, MAX_BANK_BYTES,
     BankValidationError, strict_json, validated_bank,
 )
 
@@ -79,8 +79,8 @@ def test_bundled_initialization_and_contract(store, raw_bank):
     assert hashlib.sha256(raw_bank).hexdigest() == BUNDLED_SHA256
     state = store.status()
     assert set(state) == {"active", "versions", "coverage", "source", "note"}
-    assert len(state["coverage"]) == state["versions"][0]["models"] == 22
-    assert state["active"] == f"mt-{CODE_COMMIT}-{BUNDLED_SHA256}"
+    assert len(state["coverage"]) == state["versions"][0]["models"] == 23
+    assert state["active"] == f"mt-{BUNDLED_COMMIT}-{BUNDLED_SHA256}"
     assert "不是签名" in state["note"]
     assert "IQ" in state["note"]
     assert len(list(store.data_dir.iterdir())) == 1  # No SQLite/config touched.
@@ -135,7 +135,7 @@ def test_uniform_unknown_is_not_forced_to_top_candidate(engine):
     assert result["verdict"] == "unknown"
     assert result["name"] is None and result["score"] is None
     assert result["reject_reason"] == "outside_library_or_incompatible"
-    assert len(result["candidates"]) == 22
+    assert len(result["candidates"]) == 23
 
 
 @pytest.mark.parametrize("outputs", [[], ["不能完成"], ["0, 356, 999"] * 3,
@@ -451,7 +451,7 @@ def test_identical_remote_data_is_current_even_with_a_different_commit(store, ra
     monkeypatch.setattr(updates, "_fetch", Mock(side_effect=[json.dumps([{"sha": commit}]).encode(), json.dumps(metadata).encode()]))
     result = asyncio.run(store.check())
     assert result["status"] == "current" and not result["available"] and result["commit"] == commit
-    assert store.snapshot()["data_commit"] == CODE_COMMIT
+    assert store.snapshot()["data_commit"] == BUNDLED_COMMIT
 
 
 def test_delete_preserves_active_and_protected_versions(store, raw_bank):

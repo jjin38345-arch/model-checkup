@@ -29,7 +29,7 @@ from .rescore import apply_rescore, rescore_preview
 from .diagnostics import configure_diagnostics
 from .backup import create_backup
 
-APP_VERSION = "0.7.1"
+APP_VERSION = "0.7.2"
 from .storage import Storage, utcnow
 from .gateway import Gateway, GatewayError
 from .vault import Vault

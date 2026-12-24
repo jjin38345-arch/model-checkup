@@ -46,8 +46,8 @@ const runs = [
 const runPage = { items: runs, total: runs.length, overall_total: runs.length, live_total: 1, limit: 5, offset: 0 }
 const emptyRunPage = { items: [], total: 0, overall_total: 0, live_total: 0, limit: 5, offset: 0 }
 const schedules = [{ id: 's1', name: '每日检测', enabled: true, next_run_at: '2026-12-22T08:00:00Z', interval_minutes: 1440, max_results: 1 }, { id: 's2', name: '已暂停', enabled: false, next_run_at: '2026-12-21T09:00:00Z', interval_minutes: 60, max_results: 1 }]
-const modeltrace = { active: 'mt-active', selected_engine: 'dubias', versions: [{ id: 'mt-active', models: 22, created_at: '2026-12-20T08:00:00Z', source: 'bundled', in_use: false, can_delete: false, report_count: 0 }] }
-const dubias = { active: 'du-active', engine: 'dubias', versions: [{ id: 'du-active', models: 84, created_at: '2026-12-20T08:00:00Z', source: 'bundled', origin: 'bundled', in_use: false, can_delete: false, report_count: 0 }] }
+const modeltrace = { active: 'mt-active', selected_engine: 'dubias', versions: [{ id: 'mt-active', models: 23, created_at: '2026-12-20T08:00:00Z', source: 'bundled', in_use: false, can_delete: false, report_count: 0 }] }
+const dubias = { active: 'du-active', engine: 'dubias', versions: [{ id: 'du-active', models: 89, created_at: '2026-12-20T08:00:00Z', source: 'bundled', origin: 'bundled', in_use: false, can_delete: false, report_count: 0 }] }
 beforeEach(() => { vi.resetAllMocks(); api.runs.mockResolvedValue(runPage); api.schedules.mockResolvedValue(schedules); api.fingerprints.mockResolvedValue(modeltrace); api.dubias.mockResolvedValue(dubias) })
 afterEach(() => { for (const app of mounted.splice(0)) app.unmount() })
 describe('概览数据与交互', () => {
@@ -74,17 +74,17 @@ describe('概览数据与交互', () => {
   it('所选 Dubias 引擎展示 Dubias 的当前版本和模型数', async () => {
     const view = mount(); await settle()
     expect(view.state.fingerprintCard.label).toBe('版本 du-activ')
-    expect(view.state.fingerprintCard.detail).toBe('Dubias · 84 个模型')
+    expect(view.state.fingerprintCard.detail).toBe('Dubias · 89 个模型')
     expect(text(view.root)).toContain('版本 du-activ')
     api.fingerprints.mockResolvedValue({ ...modeltrace, selected_engine: 'modeltrace' }); await view.state.refresh(); await settle()
     expect(view.state.fingerprintCard.label).toBe('版本 mt-activ')
-    expect(view.state.fingerprintCard.detail).toBe('ModelTrace · 22 个模型')
-    expect(text(view.root)).toContain('ModelTrace · 22 个模型'); expect(view.state.fingerprintLabel('db-fcb574e118f6ed1a5d60594284125d9fa9c69ff1dc286b7b94fd7bf162646fd2')).toBe('版本 fcb574e1')
+    expect(view.state.fingerprintCard.detail).toBe('ModelTrace · 23 个模型')
+    expect(text(view.root)).toContain('ModelTrace · 23 个模型'); expect(view.state.fingerprintLabel('db-fcb574e118f6ed1a5d60594284125d9fa9c69ff1dc286b7b94fd7bf162646fd2')).toBe('版本 fcb574e1')
     api.fingerprints.mockResolvedValue({ ...modeltrace, selected_engine: 'both' }); api.dubias.mockResolvedValue(dubias); await view.state.refresh(); await settle()
     expect(view.state.fingerprintCard.label).toContain('Dubias · 版本 du-activ')
     expect(view.state.fingerprintCard.label).toContain('ModelTrace · 版本 mt-activ')
     expect(view.state.fingerprintCard.label.match(/Dubias · /g)).toHaveLength(1)
-    expect(view.state.fingerprintCard.detail).toBe('Dubias · 84 个模型 / ModelTrace · 22 个模型')
+    expect(view.state.fingerprintCard.detail).toBe('Dubias · 89 个模型 / ModelTrace · 23 个模型')
     api.dubias.mockRejectedValueOnce(new Error('Dubias 读取失败')); await view.state.refresh(); await settle()
     expect(view.state.fingerprintCard.label).toContain('Dubias · 暂不可用'); expect(view.state.fingerprintCard.label).toContain('ModelTrace · 版本 mt-activ')
     api.dubias.mockResolvedValue(dubias); api.fingerprints.mockResolvedValue({ ...modeltrace, selected_engine: 'dubias' }); await view.state.refresh(); await settle()
