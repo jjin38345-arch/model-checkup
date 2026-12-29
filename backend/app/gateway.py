@@ -90,7 +90,7 @@ def _loads(value: str | bytes) -> Any:
     return json.loads(value, parse_constant=invalid_constant)
 
 
-def _error_kind(status: int, data: Any) -> str:
+def _error_kind(status: int | None, data: Any) -> str:
     if status in (401, 403):
         return "auth"
     if status == 429:
@@ -119,7 +119,7 @@ def _error_kind(status: int, data: Any) -> str:
     return "upstream"
 
 
-def _remote_detail(status: int, data: Any, raw: bytes | None = None) -> str:
+def _remote_detail(status: int | None, data: Any, raw: bytes | None = None) -> str:
     error = data.get("error", data) if isinstance(data, dict) else None
     if isinstance(error, dict) and isinstance(error.get("message"), str):
         extra = [f"{k}={error[k]}" for k in ("type", "code", "param") if isinstance(error.get(k), (str, int)) and error.get(k) != ""]
@@ -132,18 +132,24 @@ def _remote_detail(status: int, data: Any, raw: bytes | None = None) -> str:
         text = raw[:MAX_DETAIL_CHARS * 4].decode("utf-8", errors="replace")
     else:
         text = "（响应体为空）"
-    return f"HTTP {status} · {text}" if status != 502 or data is None else text
+    return f"HTTP {status} · {text}" if status is not None else text
 
 
-def _raise_remote(status: int, data: Any, raw: bytes | None = None) -> None:
+def _raise_remote(status: int | None, data: Any, raw: bytes | None = None) -> None:
+    # SSE 的 error 事件不是 HTTP 502。未知或参数错误不能自动重发。
     kind = _error_kind(status, data)
-    raise GatewayError(kind, retryable=kind == "rate_limit" or (kind == "upstream" and status >= 500),
+    transient = status is not None and status >= 500
+    if status is None and isinstance(data, dict):
+        error = data.get("error", data)
+        codes = (error.get("type"), error.get("code")) if isinstance(error, dict) else ()
+        transient = any(code in ("overloaded_error", "server_error", "service_unavailable") for code in codes)
+    raise GatewayError(kind, retryable=kind == "rate_limit" or (kind == "upstream" and transient),
                        diagnostic=_diagnose(status, data), detail=_remote_detail(status, data, raw))
 
 _EFFORT_RE = re.compile(r"[a-z][a-z_]{0,15}\Z")
 
 
-def _diagnose(status: int, data: Any) -> dict | None:
+def _diagnose(status: int | None, data: Any) -> dict | None:
     """Structured facts about an "unsupported parameter value" rejection (e.g. reasoning.effort).
 
     Only allowlisted short tokens are kept here; the full upstream text is carried separately in
@@ -358,8 +364,16 @@ class _StreamState:
         self.calls: dict[Any, dict] = {}
         self.response_text_keys: set[tuple] = set()
         self.finish: str | None = None
+        self.finish_detail: str | None = None
         self.done = False
         self.seen = False
+        self.refused = False
+
+    @property
+    def non_success(self):
+        return self.refused or self.finish in (
+            "length", "max_tokens", "max_output_tokens", "refusal", "content_filter", "incomplete",
+        )
 
     def elapsed(self) -> float:
         return (time.perf_counter() - self.start) * 1000
@@ -386,6 +400,13 @@ class _StreamState:
                 if type(value) is int and 0 <= value <= 10**12:
                     self.metrics[target] = value
                     break
+        for key in ("output_tokens_details", "completion_tokens_details"):
+            details = usage.get(key)
+            reasoning = details.get("reasoning_tokens") if isinstance(details, dict) else None
+            total = self.metrics.get("output_tokens")
+            if type(reasoning) is int and total is not None and 0 <= reasoning <= total:
+                self.metrics["reasoning_tokens"] = reasoning
+                break
         # Messages reports cache writes/reads outside input_tokens; the tokenizer probe adds them back.
         for name in ("cache_creation_input_tokens", "cache_read_input_tokens"):
             value = usage.get(name)
@@ -400,6 +421,8 @@ class _StreamState:
         return self.calls[index]
 
     def response_item(self, index: Any, item: dict, final: bool = False):
+        if item.get("type") == "message" and any(p.get("type") == "refusal" for p in item.get("content", [])):
+            self.refused = True
         if item.get("type") == "function_call":
             c = self.call(index)
             c["id"] = item.get("call_id") or c["id"]
@@ -423,7 +446,10 @@ class _StreamState:
             raise GatewayError("invalid_response")
         kind = data.get("type", event)
         if "error" in data or kind in {"error", "response.failed"}:
-            _raise_remote(502, data.get("response", data))
+            failed = data.get("response", data)
+            if isinstance(failed, dict):
+                self.usage(failed.get("usage"))
+            _raise_remote(None, failed)
         self.seen = True
         if protocol == "chat":
             self.usage(data.get("usage"))
@@ -434,6 +460,8 @@ class _StreamState:
                 if choice.get("index", 0) != 0:
                     continue
                 delta = choice.get("delta", {})
+                if delta.get("refusal"):
+                    self.refused = True
                 if delta.get("content") is not None:
                     self.add_text(delta["content"])
                 for fragment in delta.get("tool_calls") or []:
@@ -447,7 +475,9 @@ class _StreamState:
                     self.finish = choice["finish_reason"]
         elif protocol == "responses":
             index = data.get("output_index", 0)
-            if kind == "response.output_text.delta":
+            if kind in ("response.refusal.delta", "response.refusal.done"):
+                self.refused = True
+            elif kind == "response.output_text.delta":
                 self.response_text_keys.add((index, data.get("content_index", 0)))
                 self.add_text(data.get("delta", ""))
             elif kind == "response.output_text.done":
@@ -465,7 +495,7 @@ class _StreamState:
                 response = data.get("response", {})
                 self.usage(response.get("usage"))
                 if response.get("error"):
-                    _raise_remote(502, response)
+                    _raise_remote(None, response)
                 for i, item in enumerate(response.get("output", [])):
                     self.response_item(i, item, True)
                 final_text = []
@@ -483,9 +513,10 @@ class _StreamState:
                         self.add_text(text)
                 if kind == "response.incomplete":
                     reason = (response.get("incomplete_details") or {}).get("reason")
-                    if reason != "max_output_tokens":
+                    if reason not in ("max_output_tokens", "content_filter"):
                         raise GatewayError("invalid_response")
-                    self.finish = "length"
+                    self.finish = "length" if reason == "max_output_tokens" else "content_filter"
+                    self.finish_detail = reason
                 else:
                     self.finish = "tool_calls" if self.calls else "stop"
                 self.done = True
@@ -532,7 +563,10 @@ class _StreamState:
         if tokens is not None and self.metrics["total_ms"] > 0:
             self.metrics["tokens_per_second"] = tokens * 1000 / self.metrics["total_ms"]
         calls = []
-        for call in self.calls.values():
+        # 上游已明确终止时工具描述可能只剩部分参数，不再尝试组装或执行。
+        if self.refused and self.finish not in ("length", "max_tokens", "max_output_tokens", "content_filter"):
+            self.finish = "refusal"
+        for call in (() if self.non_success else self.calls.values()):
             if not isinstance(call["id"], str) or not call["id"] or not isinstance(call["name"], str) or not call["name"]:
                 raise GatewayError("invalid_response")
             arguments = call["arguments"]
@@ -548,7 +582,10 @@ class _StreamState:
             calls.append({"id": call["id"], "name": call["name"], "arguments": arguments})
         if self.finish is not None and not isinstance(self.finish, str):
             raise GatewayError("invalid_response")
-        return {"text": "".join(self.text), "tool_calls": calls, "metrics": dict(self.metrics), "finish_reason": self.finish}
+        result = {"text": "".join(self.text), "tool_calls": calls, "metrics": dict(self.metrics), "finish_reason": self.finish}
+        if self.finish_detail:
+            result["finish_detail"] = self.finish_detail
+        return result
 
 
 class Gateway:
@@ -687,7 +724,9 @@ class Gateway:
                                 lines.append(value)
                             elif field == "event":
                                 event = value
-                    # EOF alone, or a finish_reason without a protocol terminal event, is not success.
+                    # 丢失结束帧不能当作完整成功；明确终止则保留失败信号和用量。
+                    if state.non_success:
+                        return state.result()
                     raise GatewayError("invalid_response", detail="连接已结束，但没有收到协议规定的结束事件（流被中断或格式不完整）")
         except (httpx.TimeoutException, TimeoutError) as exc:
             error = GatewayError("timeout", retryable=True, detail=f"{type(exc).__name__} {exc}".strip())
@@ -698,8 +737,12 @@ class Gateway:
         except (ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError):
             error = GatewayError("invalid_response")
         # CancelledError inherits BaseException and intentionally propagates unchanged.
+        if state.non_success and error.kind in ("timeout", "network"):
+            return state.result()
         error.hide(key)
         state.metrics["total_ms"] = state.elapsed()
         error.metrics = dict(state.metrics)
-        error.partial = bool(state.text or state.calls)
+        error.partial = bool(state.text or state.calls or state.refused or state.finish is not None or any(
+            state.metrics.get(k) is not None for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+        ))
         raise error from None

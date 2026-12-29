@@ -1,10 +1,14 @@
 import asyncio
 import copy
+from uuid import uuid4
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from fastapi import HTTPException
 
 from app.gateway import GatewayError
+from app.outcomes import LEGACY_LIMIT
 from app.runner import RunConfig
 from app.schedules import ScheduleConfirmation, ScheduleCreateBody, ScheduleService, ScheduleUpdateBody
 from app.storage import Storage
@@ -72,6 +76,7 @@ def probe_body(profile_id, **changes):
 
 def create(service, body, session):
     if body.enabled:
+        body.request_id = body.request_id or uuid4().hex
         preview = service.preview_create(body, session)
         body.confirmation = ScheduleConfirmation(**{**preview["confirmation"], "accepted": True})
     return service.create(body, session)
@@ -399,7 +404,7 @@ async def test_archived_plan_keeps_history_and_releases_profile_reference(env):
 
 async def test_internal_schedule_error_is_not_persisted_with_exception_text(env, monkeypatch):
     storage, vault, session, profile, gateway, runner, clock, service = env
-    plan = create(service, probe_body(profile["id"]), session)
+    plan = create(service, probe_body(profile["id"], enabled=True), session)
     def fail(*args):
         raise RuntimeError("sk-internal-schedule-secret Cookie=private")
     monkeypatch.setattr(vault, "decrypt_profile", fail)
@@ -407,3 +412,340 @@ async def test_internal_schedule_error_is_not_persisted_with_exception_text(env,
     entry = storage.schedule(plan["id"])["history"][-1]
     assert entry["status"] == "failed" and entry["error"] == "内部处理失败；详情见本地诊断日志"
     assert "sk-internal-schedule-secret" not in storage.connection.execute("SELECT document FROM schedules WHERE id=?", (plan["id"],)).fetchone()[0]
+
+
+def run_body(**changes):
+    params = dict(name="定时重测", kind="run", source_run_id="original", interval_minutes=5, enabled=True)
+    return ScheduleCreateBody(**{**params, **changes})
+
+
+async def tick_and_finish(service):
+    await service.tick()
+    if service._execution:
+        await asyncio.wait_for(service._execution["task"], 2)
+
+
+@pytest.mark.parametrize("changed", [
+    {"revision": "different"}, {"worst_requests": 3}, {"worst_requests": 241},
+    {"worst_output_tokens": None}, {"worst_output_tokens": 16384}, {"case_limits": {"mock-case": 4096}},
+])
+async def test_changed_budget_freezes_plan_without_displacing_history(env, changed):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    budget = {"requests": 1, "worst_requests": 2, "revision": "stable",
+              "worst_output_tokens": 4096, "case_limits": {"mock-case": 2048}}
+    runner.preview = lambda config: dict(budget)
+    plan = create(service, run_body(max_results=1), session)
+    assert (plan["confirmed_worst_requests"], plan["confirmed_output_tokens"]) == (2, 4096)
+    previous = service._entry(clock(), "completed", run_id="previous")
+    service._finish(plan["id"], previous)
+    budget.update(changed)
+    clock.advance(5)
+    await tick_and_finish(service)
+    saved = service.get(plan["id"])
+    assert not saved["enabled"] and saved["next_run_at"] is None
+    assert saved["needs_confirmation"] and saved["confirmation_reason"]
+    assert saved["last_status"] == "needs_confirmation" and saved["history"] == [previous]
+    assert saved["confirmed_output_tokens"] == 4096 and saved["confirmed_worst_requests"] == 2
+    with pytest.raises(ValueError, match="明确确认"):
+        await service.update(plan["id"], ScheduleUpdateBody(enabled=True), session)
+    assert runner.calls == [] and gateway.calls == []
+
+
+async def test_deleted_source_reconfirmation_uses_saved_config_and_lightweight_reads(env, monkeypatch):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    storage.save_run({"id": "original", "status": "completed", "results": []})
+    runner.config.case_ids = ["svg.pelican"]
+    runner.config.case_output_limits = {"svg.pelican": 8192}
+    runner.config.watermark_code = "random-before"
+    plan = create(service, run_body(enabled=False), session)
+    storage.delete_run("original")
+    runner.config.case_output_limits = {"svg.pelican": 32768}
+    runner.rerun_preview = runner.rerun_config = lambda *args: pytest.fail("不能再读取来源")
+    monkeypatch.setattr(storage, "run", lambda *args: pytest.fail("计划轮询和汇总不能整份读取"))
+    activated = await update(service, plan["id"], ScheduleUpdateBody(enabled=True))
+    assert activated["confirmed_output_tokens"] is None and not activated["needs_confirmation"]
+    clock.advance(5)
+    await tick_and_finish(service)
+    assert len(runner.calls) == 1
+    config, _, source_id, schedule_id = runner.calls[0]
+    assert source_id == "original" and schedule_id == plan["id"]
+    assert config["case_output_limits"] == {"svg.pelican": 8192} and config["watermark_code"] is None
+    assert service.results(schedule_id)[0]["status"] == "completed"
+
+
+async def test_legacy_run_stops_on_startup_while_fixed_probe_keeps_original_budget(env):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    plan = create(service, run_body(), session)
+    probe = create(service, probe_body(profile["id"], enabled=True, interval_minutes=5), session)
+    previous = service._entry(clock(), "completed", run_id="old")
+    service._finish(plan["id"], previous)
+    for saved in storage.schedules():
+        for key in list(saved):
+            if key.startswith("confirmed_") or key in ("needs_confirmation", "confirmation_reason", "last_claimed_at"):
+                del saved[key]
+        if saved["kind"] == "run":
+            saved["config"].pop("case_output_limits", None)
+        saved["_rev"] += 1
+        assert storage.save_schedule(saved, saved["_rev"] - 1)
+    service.start()
+    try:
+        frozen = service.get(plan["id"])
+        assert frozen["needs_confirmation"] and not frozen["enabled"] and not frozen["next_run_at"]
+        assert frozen["history"] == [previous] and "旧计划" in frozen["confirmation_reason"]
+        fixed = service.get(probe["id"])
+        assert fixed["enabled"] and fixed["confirmed_worst_requests"] == 1 and fixed["confirmed_output_tokens"] == 256
+        clock.advance(5)
+        await tick_and_finish(service)
+        assert len(gateway.calls) == 1 and gateway.calls[0]["max_tokens"] == 256 and not runner.calls
+        renewed = await update(service, plan["id"], ScheduleUpdateBody(enabled=True))
+        assert not renewed["needs_confirmation"] and renewed["last_status"] == "completed"
+        assert renewed["history"] == [previous] and not renewed["config"]["case_output_limits"]
+    finally:
+        await service.shutdown()
+
+
+async def test_same_interval_rotates_even_after_busy_skip_and_service_restart(env):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    plans = [create(service, probe_body(profile["id"], interval_minutes=5, enabled=True, model=model), session)
+             for model in ("first", "second", "third")]
+    for turn in range(6):
+        if turn == 1:
+            service = ScheduleService(storage, runner, vault, gateway=gateway, clock=clock)
+            service.begin_manual_probe()
+            clock.advance(5)
+            await tick_and_finish(service)
+            service.end_manual_probe()
+            assert all(service.results(p["id"])[0]["status"] == "skipped_busy" for p in plans)
+        clock.advance(5)
+        await tick_and_finish(service)
+        await tick_and_finish(service)
+    assert [call["model"] for call in gateway.calls] == ["first", "second", "third"] * 2
+    assert all(sum(item["status"] == "passed" for item in service.results(p["id"])) == 2 for p in plans)
+
+
+async def test_waiting_probe_obeys_request_gate_and_session_expiration(env):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    class Gate:
+        async def __aenter__(self):
+            entered.set()
+            await release.wait()
+
+        async def __aexit__(self, *args):
+            pass
+
+    runner.request_gate = Gate()
+    probe = create(service, probe_body(profile["id"], enabled=True), session)
+    clock.advance(60)
+    await service.tick()
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        assert gateway.calls == []
+        vault.lock(session)
+        release.set()
+        await asyncio.wait_for(service._execution["task"], 2)
+        assert gateway.calls == [] and service.results(probe["id"])[0]["status"] == "cancelled"
+    finally:
+        await service.shutdown()
+
+
+def test_budget_revision_invalidates_stale_confirmation_and_accepts_zero_requests(env):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    budget = {"requests": 0, "worst_requests": 0, "worst_output_tokens": 0, "revision": "same"}
+    runner.preview = lambda config: dict(budget)
+    body = run_body()
+    preview = service.preview_create(body, session)
+    body.confirmation = ScheduleConfirmation(**{**preview["confirmation"], "accepted": True})
+    budget["worst_output_tokens"] = None
+    with pytest.raises(ValueError, match="重新预览"):
+        service.create(body, session)
+    budget["worst_output_tokens"] = 0
+    with pytest.raises(HTTPException) as err:
+        service.create(body, session)
+    assert err.value.status_code == 409 and not service.list()
+    body.request_id = "synthetic-submit-001"
+    plan = service.create(body, session)
+    assert plan["confirmed_worst_requests"] == plan["confirmed_output_tokens"] == 0
+    assert not runner.calls and not gateway.calls
+
+
+async def test_revision_change_after_claim_does_not_start_paid_task(env):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    plan = create(service, run_body(), session)
+    clock.advance(5)
+    await service.tick()
+    runner.preview = lambda config: {"requests": 1, "worst_requests": 2, "revision": "changed"}
+    await service._execution["task"]
+    assert not runner.calls and not gateway.calls and service.get(plan["id"])["needs_confirmation"]
+
+
+async def test_truncated_summary_is_counted_by_display_status(env, monkeypatch):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    plan = create(service, run_body(), session)
+    monkeypatch.setattr(storage, "run_summary", lambda run_id: {
+        "status": "completed", "results": [{"status": "failed", "display_status": "truncated"},
+                                         {"status": "truncated"}, {"status": "review"}],
+    })
+    clock.advance(5)
+    await tick_and_finish(service)
+    assert service.results(plan["id"])[0]["result_counts"] == {"truncated": 2, "review": 1}
+
+
+async def test_partial_probe_confirmation_never_grandfathered(env):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    plan = create(service, probe_body(profile["id"], enabled=True), session)
+    saved = storage.schedule(plan["id"])
+    del saved["confirmed_revision"]
+    saved["_rev"] += 1
+    assert storage.save_schedule(saved, saved["_rev"] - 1)
+    clock.advance(60)
+    await tick_and_finish(service)
+    assert service.get(plan["id"])["needs_confirmation"] and not gateway.calls
+
+
+async def test_invalid_plan_does_not_consume_another_due_plans_turn(env):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    bad = create(service, run_body(), session)
+    good = create(service, probe_body(profile["id"], enabled=True, interval_minutes=5), session)
+    runner.preview = lambda config: (_ for _ in ()).throw(ValueError("题目已删除"))
+    clock.advance(5)
+    await tick_and_finish(service)
+    assert service.get(bad["id"])["needs_confirmation"] and not runner.calls
+    assert len(gateway.calls) == 1 and service.results(good["id"])[0]["status"] == "passed"
+
+
+async def test_connection_rotation_stops_probe_despite_same_fixed_limit(env):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    plan = create(service, probe_body(profile["id"], enabled=True), session)
+    replacement = "sk-mock-rotated-scheduler-private"
+    vault.update_profile(session, profile["id"], "mock", replacement, "chat", "https://mock.invalid/v1")
+    clock.advance(60)
+    await tick_and_finish(service)
+    saved = service.get(plan["id"])
+    assert saved["needs_confirmation"] and not gateway.calls
+    assert replacement not in str(saved) and KEY not in str(saved)
+
+
+async def test_create_receipt_is_private_durable_and_conflict_detected_before_lookup(env, monkeypatch):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    body = run_body(request_id="schedule-request-001")
+    original = create(service, body, session)
+    stored = storage.schedule(original["id"])
+    assert stored["_request_id"] == body.request_id and len(stored["_request_fingerprint"]) == 64
+    replay = ScheduleService(storage, runner, vault, gateway=gateway, clock=clock)
+    monkeypatch.setattr(runner, "rerun_preview", lambda *args: pytest.fail("重放不应重新读取来源"))
+    monkeypatch.setattr("app.schedules.MAX_SCHEDULES", 1)
+    assert replay.create(body, session) == original
+    assert len(replay.list()) == 1 and not runner.calls
+    assert body.request_id not in str(replay.list()) and not any(k.startswith("_") for k in original)
+    assert stored["_request_fingerprint"] not in str(replay.get(original["id"]))
+    with pytest.raises(HTTPException) as conflict:
+        replay.create(body.model_copy(update={"name": "其他计划"}), session)
+    assert conflict.value.status_code == 409
+    await replay.delete(original["id"])
+    assert replay.create(body, session)["deleted_at"] and len(replay.list()) == 1
+
+
+async def test_wait_does_not_stall_on_failed_writer(env):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    storage.save_run({"id":"orphan", "status":"queued", "results":[]})
+    with pytest.raises(RuntimeError, match="终态"):
+        await asyncio.wait_for(service._wait_run("orphan", session), 1)
+
+
+def test_request_id_validation_and_legacy_client(env):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    for invalid in ("", "x" * 15, "x" * 81, "x" * 15 + "!"):
+        with pytest.raises(ValueError):
+            probe_body(profile["id"], request_id=invalid)
+    for valid in ("x" * 16, "y" * 80):
+        body = probe_body(profile["id"], request_id=valid)
+        assert service.create(body, session) == service.create(body, session)
+    legacy = probe_body(profile["id"])
+    assert service.create(legacy, session)["id"] != service.create(legacy, session)["id"]
+
+
+def test_legacy_counts_are_projected_once_without_mutating_history(env, monkeypatch):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    plans = [create(service, run_body(enabled=False), session) for _ in range(2)]
+    for idx, plan in enumerate(plans):
+        run_id = f"legacy-{idx}"
+        storage.save_run({"id": run_id, "status": "completed", "results": [
+            {"case_id": "svg.pelican", "status": "failed", "score": 0, "reason": LEGACY_LIMIT},
+        ]})
+        # 0.7.x 历史没有展示口径标记，关联报告可能已经删除。
+        for value in ("deleted", run_id):
+            entry = service._entry(clock(), "completed", run_id=value)
+            entry["result_counts"] = {"failed": 1}
+            service._finish(plan["id"], entry)
+    before = storage.schedules()
+    batches = []
+    counts_for = storage.result_counts_for
+
+    def batch(ids):
+        batches.append(list(ids))
+        return counts_for(batches[-1])
+
+    monkeypatch.setattr(storage, "result_counts_for", batch)
+    monkeypatch.setattr(storage, "run", lambda *args: pytest.fail("不应读取完整报告"))
+    monkeypatch.setattr(storage, "run_summary", lambda *args: pytest.fail("不应逐条查询摘要"))
+    rows = service.list()
+    assert len(batches) == 1 and sorted(batches[0]) == ["deleted", "legacy-0", "legacy-1"]
+    for plan in rows:
+        visible, missing = plan["history"]
+        assert visible["legacy_counts"] and visible["result_counts"] == {"failed": 1}
+        assert visible["display_result_counts"] == {"truncated": 1}
+        assert missing["legacy_counts"] and "display_result_counts" not in missing
+        assert service.results(plan["id"]) == service.get(plan["id"])["history"] == plan["history"]
+    assert before == storage.schedules()
+
+
+async def test_vault_reencryption_does_not_invalidate_fixed_probe(env):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    plan = create(service, probe_body(profile["id"], enabled=True), session)
+    before = storage.profile(profile["id"])["nonce"]
+    vault.change_password(session, "mock-vault-password", "mock-vault-password-2")
+    vault.unlock("mock-vault-password-2")
+    assert before != storage.profile(profile["id"])["nonce"]
+    clock.advance(60)
+    await tick_and_finish(service)
+    assert len(gateway.calls) == 1 and not service.get(plan["id"])["needs_confirmation"]
+
+
+async def test_final_plan_check_and_run_creation_share_snapshot_until_first_await(env, monkeypatch):
+    storage, vault, session, profile, gateway, runner, clock, service = env
+    plan = create(service, run_body(), session)
+    events = []
+    original_create = runner.create
+    original_preview = runner.preview
+    original_wait = service._wait_run
+
+    @contextmanager
+    def snapshot():
+        events.append("enter")
+        try:
+            yield
+        finally:
+            events.append("exit")
+
+    def preview(config):
+        events.append("preview")
+        return original_preview(config)
+
+    def start(*args, **kwargs):
+        events.append("create")
+        return original_create(*args, **kwargs)
+
+    async def wait(*args):
+        events.append("wait")
+        return await original_wait(*args)
+
+    monkeypatch.setattr(runner, "pin_snapshot", snapshot, raising=False)
+    monkeypatch.setattr(runner, "preview", preview)
+    monkeypatch.setattr(runner, "create", start)
+    monkeypatch.setattr(service, "_wait_run", wait)
+    clock.advance(5)
+    await tick_and_finish(service)
+    assert events[-5:] == ["enter", "preview", "create", "exit", "wait"]
+    assert service.results(plan["id"])[0]["legacy_counts"] is False

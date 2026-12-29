@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { TestResult } from '../types'
-import { fingerprintOutcome, number, percentage, validRatio } from '../utils'
+import { displayStatus, fingerprintOutcome, number, percentage, validRatio } from '../utils'
 
 const props = withDefaults(defineProps<{ result: TestResult; compact?: boolean }>(), { compact: false })
-const fingerprint = computed(() => ['error', 'unsupported', 'cancelled'].includes(props.result.status) ? null : props.result.fingerprint)
+const fingerprint = computed(() => ['error', 'unsupported', 'cancelled', 'truncated'].includes(displayStatus(props.result)) ? null : props.result.fingerprint)
 const outcome = computed(() => fingerprint.value ? fingerprintOutcome(fingerprint.value, props.result.reason) : { title: '未记录指纹结论', detail: props.result.reason || '这条记录没有可用的排名信息。', badge: '无结果', tone: 'bad' as const })
 const ranked = computed(() => fingerprint.value?.verdict === 'ranked' || fingerprint.value?.verdict === 'partial')
 const candidates = computed(() => (fingerprint.value?.candidates ?? []).slice(0, 5).map((candidate, index) => ({
@@ -40,7 +40,7 @@ const recorded = (value: number | null | undefined) => typeof value === 'number'
       </dl>
     </div>
 
-    <section v-if="candidates.length" class="candidates" aria-label="库内候选">
+    <section v-if="ranked && candidates.length" class="candidates" aria-label="库内候选">
       <div class="section-heading"><h4>库内候选{{ hasProbability ? '（置信度）' : '（只排名）' }}</h4><span>前 5 名</span></div>
       <ol class="candidate-list">
         <li v-for="candidate in candidates" :key="candidate.key" class="candidate-row" :class="{ top: candidate.top }">
@@ -73,7 +73,7 @@ const recorded = (value: number | null | undefined) => typeof value === 'number'
 
 <style scoped>
 .dubias-report { --tone: var(--muted); --tone-bg: var(--surface-subtle); display: grid; gap: 16px; min-width: 0; color: var(--text); }
-.tone-good { --tone: var(--primary-text); --tone-bg: var(--primary-soft); }
+.tone-good { --tone: var(--success); --tone-bg: var(--success-soft); }
 .tone-warning { --tone: var(--warning); --tone-bg: var(--warning-soft); }
 .tone-bad { --tone: var(--danger); --tone-bg: var(--danger-soft); }
 .heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 10px; }
@@ -82,7 +82,7 @@ const recorded = (value: number | null | undefined) => typeof value === 'number'
 .detail { margin-top: 6px; color: var(--muted); font-size: calc(12px * var(--font-scale, 1)); white-space: pre-line; overflow-wrap: anywhere; }
 .notice { margin-top: 8px; color: var(--warning); font-size: calc(11px * var(--font-scale, 1)); }
 .facts { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 12px 0 0; }
-.facts > div { display: flex; align-items: baseline; gap: 8px; }
+.facts > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
 .facts dt { color: var(--muted); font-size: calc(11px * var(--font-scale, 1)); }
 .facts dd { margin: 0; font-size: calc(12px * var(--font-scale, 1)); font-weight: 600; font-variant-numeric: tabular-nums; }
 .section-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 10px; }
@@ -98,7 +98,7 @@ const recorded = (value: number | null | undefined) => typeof value === 'number'
 .top .track > span { background: var(--primary); opacity: 1; }
 .value { text-align: right; font-size: calc(12px * var(--font-scale, 1)); font-variant-numeric: tabular-nums; }
 .note { margin-top: 10px; color: var(--muted); font-size: calc(10px * var(--font-scale, 1)); }
-.diagnostics { padding-top: 16px; border-top: 1px solid var(--border); }
+.diagnostics { min-width: 0; padding-top: 16px; border-top: 1px solid var(--border); }
 .table-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: 6px; }
 table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: calc(11px * var(--font-scale, 1)); text-align: left; }
 th, td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; font-variant-numeric: tabular-nums; }

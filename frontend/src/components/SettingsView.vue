@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ArrowDownToLine, Check, DatabaseBackup, FolderOpen, Globe2, LoaderCircle, LockKeyhole, Palette, Power, Server, Sparkles, Trash2, Type, Upload } from 'lucide-vue-next'
 import { api } from '../api'
 import { ACCENTS, type ThemeAccent } from '../theme'
@@ -20,6 +20,15 @@ const emit = defineEmits<{
   quit: []
   notify: [message: string]
 }>()
+const groups = [
+  { id: 'appearance', name: '外观', icon: Palette }, { id: 'tests', name: '测试', icon: FolderOpen },
+  { id: 'data', name: '数据与备份', icon: DatabaseBackup }, { id: 'environment', name: '运行环境', icon: Server },
+]
+function jump(id: string) {
+  const title = document.getElementById(id)
+  title?.focus({ preventScroll: true })
+  title?.scrollIntoView({ block: 'start' })
+}
 const preferences = ref<AppPreferences | null>(null)
 const runtime = ref<RuntimeInfo | null>(null)
 const packs = ref<QuestionPack[]>([])
@@ -51,18 +60,22 @@ const canSavePassword = computed(() => !!oldPassword.value && newPassword.value.
 const canSavePort = computed(() => typeof port.value === 'number' && Number.isInteger(port.value) && port.value >= 1024 && port.value <= 65535 && port.value !== runtime.value?.port)
 const dataBusy = ref<'backup' | 'open' | null>(null)
 const dataError = ref('')
+const lifetime = new AbortController()
 async function downloadBackup() {
   if (dataBusy.value) return
   dataBusy.value = 'backup'; dataError.value = ''
   try {
-    const response = await fetch(api.backupUrl(), { credentials: 'same-origin', cache: 'no-store' })
+    const response = await fetch(api.backupUrl(), { signal: lifetime.signal, credentials: 'same-origin', cache: 'no-store' })
+    if (response.status === 401) { emit('locked'); return }
     if (!response.ok) {
       const body = await response.json().catch(() => null)
       throw new Error(body?.detail || `备份导出失败（HTTP ${response.status}）`)
     }
     const disposition = response.headers.get('content-disposition') || ''
     const filename = /filename="?([^";]+)"?/.exec(disposition)?.[1] || 'modelcheckup-backup.zip'
-    const url = URL.createObjectURL(await response.blob())
+    const archive = await response.blob()
+    if (lifetime.signal.aborted) return
+    const url = URL.createObjectURL(archive)
     const link = document.createElement('a'); link.href = url; link.download = filename; link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
     emit('notify', '一致性备份已导出，请按包含明文报告的私人数据妥善保管。')
@@ -228,14 +241,19 @@ async function deletePack() {
 }
 
 onMounted(load)
+onBeforeUnmount(() => { lifetime.abort(); clearPasswords(); proxyUrl.value = '' })
 </script>
 
 <template>
   <section class="view">
-    <header class="page-heading"><div><h1>设置</h1><p>管理界面、保险箱与本机服务。</p></div></header>
+    <header class="page-heading"><div><span class="eyebrow">PREFERENCES</span><h1>设置</h1><p>管理这台设备的外观、测试资源和本地数据。</p></div><span v-if="runtime" class="badge neutral">{{ runtime.mode === 'docker' ? 'Docker' : runtime.mode === 'native' ? 'Windows 免安装版' : '本地服务' }}</span></header>
     <div v-if="loading" class="panel loading-line"><LoaderCircle :size="19" class="spin" />正在读取设置…</div>
     <div v-else-if="loadError" class="alert error" role="alert"><span>{{ loadError }}</span><button class="text-button push-right" @click="load">重试</button></div>
     <div v-else-if="preferences && runtime" class="settings-grid">
+      <nav class="settings-jump" aria-label="设置分类">
+        <button v-for="group in groups" :key="group.id" class="button small-button" @click="jump(group.id)"><component :is="group.icon" :size="15" />{{ group.name }}</button>
+      </nav>
+      <h2 id="appearance" class="settings-label" tabindex="-1">外观</h2>
       <section class="panel theme-settings">
         <div class="panel-heading"><div><h2><Palette :size="18" />配色主题</h2><p>点选立即生效，选择保存在这台浏览器。</p></div><span class="badge accent-current">{{ ACCENTS.find(option => option.id === props.accent)?.name }}</span></div>
         <fieldset class="accent-options" aria-label="选择配色主题">
@@ -249,7 +267,7 @@ onMounted(load)
         </fieldset>
         <p class="field-hint accent-hint">右上角的月亮 / 太阳按钮可随时切换浅色与深色，每套配色都有对应的明暗外观。</p>
       </section>
-      <section class="panel">
+      <section class="panel display-settings">
         <div class="panel-heading"><h2><Type :size="18" />界面显示</h2></div>
         <form class="section-body stack-form" @submit.prevent="savePreference('font')">
           <label for="settings-font">界面字号</label>
@@ -271,9 +289,45 @@ onMounted(load)
           </div>
         </form>
       </section>
+      <h2 id="tests" class="settings-label" tabindex="-1">测试</h2>
+      <section class="panel pack-settings">
+        <div class="panel-heading">
+          <h2><FolderOpen :size="18" />自定义题包</h2>
+          <div class="button-row"><a class="button" href="/api/packs/example" download="example-pack.json"><ArrowDownToLine :size="16" />下载示例</a><input ref="fileInput" class="visually-hidden" type="file" accept=".json,application/json" tabindex="-1" aria-label="选择 JSON 题包" @change="importPack" /><button class="button" :disabled="importing" @click="fileInput?.click()"><LoaderCircle v-if="importing" :size="16" class="spin" /><Upload v-else :size="16" />导入 JSON</button></div>
+        </div>
+        <div class="section-body">
+          <p class="small muted">把自有题目和参考答案写成 JSON，导入后可在「其他测试」中选择。改变题库不会改写已有回答。</p>
+          <p v-if="packError" class="alert error" role="alert">{{ packError }}</p>
+          <p v-if="!packs.length" class="field-hint">尚未导入自定义题包。</p>
+          <ul v-else class="pack-list">
+            <li v-for="pack in packs" :key="pack.hash"><div><strong>{{ pack.name }}</strong><span class="small muted">{{ pack.version }} · {{ pack.cases_count }} 道题</span></div><button class="text-button danger-text" :disabled="importing" :aria-label="`删除题包 ${pack.name}`" @click="removePack(pack)"><Trash2 :size="15" />删除</button></li>
+          </ul>
+        </div>
+      </section>
+      <h2 id="data" class="settings-label" tabindex="-1">数据与备份</h2>
+      <section class="panel data-settings">
+        <div class="panel-heading"><h2><DatabaseBackup :size="18" />本地备份</h2><span class="small muted">{{ runtime.mode === 'docker' ? 'Docker 命名卷' : '本机目录' }}</span></div>
+        <div class="section-body stack-form">
+          <p class="small muted data-path">数据位置：<span class="mono">{{ runtime.data_dir }}</span></p>
+          <p class="field-hint">备份包含加密保存的 API 密钥配置和<strong>明文测试报告</strong>，不含当前会话、Cookie 或日志。请按私人数据妥善保管；恢复需按文档停服操作，不提供一键覆盖恢复。</p>
+          <p v-if="runtime.mode === 'docker'" class="field-hint">Docker 数据由命名卷管理，网页不能直接打开宿主机目录；请下载备份，或按文档使用受控卷流程。</p>
+          <div class="button-row"><button class="button primary" :disabled="!!dataBusy" @click="downloadBackup"><LoaderCircle v-if="dataBusy === 'backup'" :size="16" class="spin" /><DatabaseBackup v-else :size="16" />{{ dataBusy === 'backup' ? '正在生成…' : '导出一致性备份' }}</button><button v-if="runtime.mode === 'native' && runtime.can_open_data_dir" class="button" :disabled="!!dataBusy" @click="openDataDirectory"><FolderOpen :size="16" />{{ dataBusy === 'open' ? '正在打开…' : '打开数据目录' }}</button></div>
+          <p v-if="dataError" class="alert error" role="alert">{{ dataError }}</p>
+        </div>
+      </section>
       <section class="panel">
         <div class="panel-heading"><h2><LockKeyhole :size="18" />保险箱</h2></div>
         <div class="section-body settings-inline"><p class="small muted">更改口令会重新加密已保存的密钥，并要求重新解锁。</p><button class="button" @click="dialog = 'password'">更改口令</button></div>
+      </section>
+      <h2 id="environment" class="settings-label" tabindex="-1">运行环境</h2>
+      <section class="panel">
+        <div class="panel-heading"><h2><Server :size="18" />服务端口</h2><span class="small muted">{{ runtime.mode === 'docker' ? 'Docker' : runtime.mode === 'native' ? 'Windows 免安装版' : '本地服务' }}</span></div>
+        <div class="section-body stack-form">
+          <div class="settings-inline"><span class="small muted">当前端口 <strong class="mono current-port">{{ runtime.port ?? '—' }}</strong></span><div class="button-row"><button v-if="runtime.mode === 'native' && runtime.can_change_port" class="button" @click="openPort">修改端口</button><button v-if="runtime.mode === 'native' && runtime.can_quit" class="button" @click="openQuit"><Power :size="16" />退出程序</button></div></div>
+          <p class="field-hint">{{ runtime.port_help }}</p>
+          <p v-if="runtime.mode === 'docker'" class="field-hint">端口映射和启停由 Docker 管理，页面不能退出容器或更改映射。</p>
+          <p v-else-if="runtime.mode === 'native'" class="field-hint">Windows 免安装版可在这里管理本机服务。退出前请先结束任务、导出备份。</p>
+        </div>
       </section>
       <section class="panel">
         <div class="panel-heading"><h2><Globe2 :size="18" />指纹更新网络</h2></div>
@@ -284,41 +338,10 @@ onMounted(load)
             <label for="settings-proxy-url">代理地址</label>
             <input id="settings-proxy-url" v-model="proxyUrl" type="url" autocomplete="off" spellcheck="false" maxlength="512" :placeholder="runtime.mode === 'docker' ? 'http://host.docker.internal:7890' : 'http://127.0.0.1:7890'" :disabled="!!saving" required />
           </template>
-          <p class="field-hint">仅用于从 GitHub 检查与下载指纹库。{{ runtime.mode === 'docker' ? '访问宿主机代理时使用 host.docker.internal。' : '' }}</p>
+          <p class="field-hint">仅用于检查和下载指纹数据，不改变模型请求的网络设置。{{ runtime.mode === 'docker' ? '访问宿主机代理时使用 host.docker.internal。' : '' }}</p>
           <p v-if="proxyError" class="field-error" role="alert">{{ proxyError }}</p>
           <button class="button primary settings-save" :disabled="!proxyChanged || !!saving || (proxyMode === 'custom' && !proxyUrl.trim())"><LoaderCircle v-if="saving === 'proxy'" :size="16" class="spin" />保存联网设置</button>
         </form>
-      </section>
-      <section class="panel data-settings">
-        <div class="panel-heading"><h2><DatabaseBackup :size="18" />数据与备份</h2><span class="small muted">{{ runtime.mode === 'docker' ? 'Docker 命名卷' : '本机目录' }}</span></div>
-        <div class="section-body stack-form">
-          <p class="small muted data-path">数据位置：<span class="mono">{{ runtime.data_dir }}</span></p>
-          <p class="field-hint">备份包含加密保存的 API 密钥配置和<strong>明文测试报告</strong>，不含当前会话、Cookie 或日志。请按私人数据妥善保管；恢复需按文档停服操作，不提供一键覆盖恢复。</p>
-          <p v-if="runtime.mode === 'docker'" class="field-hint">Docker 数据由命名卷管理，网页不能直接打开宿主机目录；请下载备份，或按文档使用受控卷流程。</p>
-          <div class="button-row"><button class="button primary" :disabled="!!dataBusy" @click="downloadBackup"><LoaderCircle v-if="dataBusy === 'backup'" :size="16" class="spin" /><DatabaseBackup v-else :size="16" />{{ dataBusy === 'backup' ? '正在生成…' : '导出一致性备份' }}</button><button v-if="runtime.can_open_data_dir" class="button" :disabled="!!dataBusy" @click="openDataDirectory"><FolderOpen :size="16" />{{ dataBusy === 'open' ? '正在打开…' : '打开数据目录' }}</button></div>
-          <p v-if="dataError" class="alert error" role="alert">{{ dataError }}</p>
-        </div>
-      </section>
-      <section class="panel">
-        <div class="panel-heading"><h2><Server :size="18" />服务端口</h2><span class="small muted">{{ runtime.mode === 'docker' ? 'Docker' : runtime.mode === 'native' ? 'Windows 免安装版' : '本地服务' }}</span></div>
-        <div class="section-body stack-form">
-          <div class="settings-inline"><span class="small muted">当前端口 <strong class="mono current-port">{{ runtime.port ?? '—' }}</strong></span><div class="button-row"><button v-if="runtime.can_change_port" class="button" @click="openPort">修改端口</button><button v-if="runtime.can_quit" class="button" @click="openQuit"><Power :size="16" />退出程序</button></div></div>
-          <p class="field-hint">{{ runtime.port_help }}</p>
-        </div>
-      </section>
-      <section class="panel pack-settings">
-        <div class="panel-heading">
-          <h2><FolderOpen :size="18" />自定义题包</h2>
-          <div class="button-row"><a class="button" href="/api/packs/example" download="example-pack.json"><ArrowDownToLine :size="16" />下载示例</a><input ref="fileInput" class="visually-hidden" type="file" accept=".json,application/json" tabindex="-1" aria-label="选择 JSON 题包" @change="importPack" /><button class="button" :disabled="importing" @click="fileInput?.click()"><LoaderCircle v-if="importing" :size="16" class="spin" /><Upload v-else :size="16" />导入 JSON</button></div>
-        </div>
-        <div class="section-body">
-          <p class="small muted">把自有题目和参考答案写成 JSON，导入后可在「其他测试」的对应分类选择。</p>
-          <p v-if="packError" class="alert error" role="alert">{{ packError }}</p>
-          <p v-if="!packs.length" class="field-hint">尚未导入自定义题包。</p>
-          <ul v-else class="pack-list">
-            <li v-for="pack in packs" :key="pack.hash"><div><strong>{{ pack.name }}</strong><span class="small muted">{{ pack.version }} · {{ pack.cases_count }} 道题</span></div><button class="text-button danger-text" :disabled="importing" :aria-label="`删除题包 ${pack.name}`" @click="removePack(pack)"><Trash2 :size="15" />删除</button></li>
-          </ul>
-        </div>
       </section>
     </div>
     <ModalDialog v-if="dialog" :title="dialog === 'password' ? '更改保险箱口令' : dialog === 'port' ? '修改服务端口' : dialog === 'quit' ? '退出模型检测？' : '删除自定义题包？'" :busy="dialogBusy" @close="closeDialog">
@@ -348,12 +371,19 @@ onMounted(load)
 </template>
 
 <style scoped>
-.settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
-.theme-settings, .data-settings { grid-column: 1 / -1; }
+.settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--content-gap, 18px); align-items: start; overflow-wrap: anywhere; }
+.theme-settings, .display-settings, .settings-label, .settings-jump { grid-column: 1 / -1; }
+.settings-jump { display: flex; gap: 8px; flex-wrap: wrap; }
+.settings-label { scroll-margin-top: 82px; display: flex; gap: 10px; align-items: center; padding-top: 6px; }
+.settings-label::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--border), transparent); }
+.settings-grid .panel-heading { flex-wrap: wrap; gap: 9px; }
+.settings-grid .input-action { flex-wrap: wrap; }
+.settings-grid .button-row { flex-wrap: wrap; }
+.display-settings .input-action { max-width: 390px; }
 .data-path { overflow-wrap: anywhere; }
 .motion-setting { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
 .motion-label { display: flex; align-items: center; gap: 6px; margin-bottom: 9px; color: var(--text); font-size: calc(13px * var(--font-scale, 1)); font-weight: 500; }
-.motion-options { display: grid; gap: 8px; }
+.motion-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: 9px; }
 .motion-option { position: relative; display: flex; align-items: flex-start; gap: 9px; margin: 0 !important; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); cursor: pointer; font-weight: 400 !important; transition: background-color .2s, border-color .2s, box-shadow .2s; }
 .motion-option:hover { border-color: color-mix(in srgb, var(--primary) 32%, var(--border)); background: var(--surface-subtle); }
 .motion-option.selected { border-color: color-mix(in srgb, var(--primary) 55%, var(--border)); background: linear-gradient(135deg, var(--surface), var(--primary-soft)); box-shadow: 0 4px 12px color-mix(in srgb, var(--primary) 8%, transparent); }

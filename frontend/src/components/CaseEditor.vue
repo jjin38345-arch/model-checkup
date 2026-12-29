@@ -87,7 +87,7 @@ onMounted(load)
       <p class="small muted">改动只保存在本机，下一次测试开始使用；已经出过的报告保留当时的题目和答案。<span v-if="info.edited" class="micro-tag">已修改</span></p>
       <label :for="`edit-title-${caseId}`">标题</label>
       <input :id="`edit-title-${caseId}`" v-model="title" maxlength="100" :disabled="busy" />
-      <label :for="`edit-prompt-${caseId}`">题面</label>
+      <label :for="`edit-prompt-${caseId}`">题面<span class="small muted prompt-count">{{ prompt.length.toLocaleString('zh-CN') }} / 32,000</span></label>
       <textarea :id="`edit-prompt-${caseId}`" v-model="prompt" rows="9" maxlength="32000" :disabled="busy" />
       <template v-if="kind === 'probe'">
         <label :for="`edit-model-${caseId}`">适用型号</label>
@@ -101,7 +101,9 @@ onMounted(load)
       <p class="field-hint">{{ hint }}</p>
       <details v-if="info.edited" class="nested-details"><summary>原题</summary><pre>标题：{{ info.original_title }}</pre><pre>{{ info.original_prompt }}</pre><pre>{{ kind === 'probe' ? '检测参数' : '参考答案' }}：{{ show(info.original_expected) }}</pre></details>
     </form>
-    <div v-if="error" class="alert error" role="alert">{{ error }}</div>
+    <div v-if="error" class="alert error" role="alert">
+      <span>{{ error }}</span><button v-if="!info && !loading" type="button" class="text-button push-right" @click="load()">重新读取</button>
+    </div>
     <template #footer>
       <button v-if="info?.edited" type="button" class="button push-left" :disabled="busy" @click="reset"><RotateCcw :size="15" />恢复原题</button>
       <button type="button" class="button" :disabled="busy" @click="emit('close')">取消</button>
@@ -113,5 +115,7 @@ onMounted(load)
 <style scoped>
 .case-editor textarea { resize: vertical; font-size: calc(13px * var(--font-scale, 1)); line-height: 1.6; }
 .case-editor .micro-tag { margin-left: 6px; }
+.prompt-count { float: right; font-variant-numeric: tabular-nums; }
+.case-editor .nested-details pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .push-left { margin-right: auto; }
 </style>

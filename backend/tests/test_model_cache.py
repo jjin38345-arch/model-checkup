@@ -47,6 +47,48 @@ def add(client, headers, **extra):
     return response.json()
 
 
+@pytest.mark.parametrize("action", ["probe", "models/refresh"])
+def test_late_response_cannot_replace_rotated_connection(client, action):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    client, gateway = client
+    headers = unlock(client)
+    profile = add(client, headers)
+    url = "/api/profiles/" + profile["id"]
+    assert client.post(url + "/probe", headers=headers, json={"model": "m"}).status_code == 200
+    started = threading.Event()
+    release = asyncio.Event()
+
+    async def delayed(*args, **kwargs):
+        started.set()
+        await asyncio.wait_for(release.wait(), 5)
+        return [{"id": "stale"}] if args else {"text": "old", "metrics": {}}
+
+    gateway.generate = gateway.models = delayed
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        old = pool.submit(client.post, url + "/" + action, headers=headers, json={"model": "m"})
+        try:
+            assert started.wait(3)
+            update = {"name":"changed", "protocol":"chat", "base_url":profile["base_url"], "key":"mock-new-real-key"}
+            assert client.put(url, headers=headers, json=update).status_code == 200
+            current = client.get("/api/profiles").json()[0]
+            assert not current["last_probe"] and not current["model_cache"]
+            stale = {**headers, "X-Connection-Version": profile["connection_version"]}
+            assert client.post(url + "/probe", headers=stale, json={"model":"m"}).status_code == 409
+            if action == "models/refresh":
+                gateway.models = Gateway().models
+                refresh = client.post(url + "/models/refresh", headers=headers)
+                assert refresh.json()["models"][0]["id"] == "gpt-6.3-astra"
+        finally:
+            client.portal.call(release.set)
+        assert old.result(timeout=5).status_code == 409
+    current = client.get("/api/profiles").json()[0]
+    assert not current["last_probe"]
+    if action == "models/refresh":
+        assert "stale" not in current["model_cache"]["models"]
+
+
 def test_models_reads_cache_and_never_calls_upstream(client):
     client, gateway = client
     headers = unlock(client)

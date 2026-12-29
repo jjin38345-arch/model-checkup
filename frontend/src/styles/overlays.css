@@ -1,0 +1,99 @@
+/* 原生 dialog 保持顶层、焦点隔离与 Escape；键盘滚动时给固定页脚留空间。 */
+html:has(dialog.modal[open]) { overflow: hidden; }
+.modal {
+  --dialog-pad: clamp(16px, 3vw, 26px); position: fixed; width: min(510px, 100% - 28px); max-width: 100%;
+  max-height: calc(100dvh - 40px); margin: auto; padding: 0; scroll-padding-bottom: 88px;
+  border: 1px solid var(--border); border-radius: calc(var(--radius) + 3px); background: var(--surface); color: var(--text);
+  box-shadow: 0 28px 86px #160b1842; overscroll-behavior: contain; overflow-y: auto; overflow-wrap: anywhere;
+}
+.modal[open] { animation: modal-in .25s var(--ease-out); }
+.modal[open]::backdrop { background: #15121c69; backdrop-filter: blur(5px); animation: backdrop-in .18s ease-out; }
+@keyframes modal-in { from { opacity: 0; transform: translateY(12px) scale(.975); } to { opacity: 1; transform: none; } }
+@keyframes backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+.modal-wide { width: min(720px, 100% - 28px); }
+.modal-head, .modal-foot { display: flex; align-items: center; padding: 16px var(--dialog-pad); gap: 10px; }
+.modal-head { justify-content: space-between; background: linear-gradient(120deg, color-mix(in srgb, var(--primary-soft) 56%, var(--surface)), var(--surface) 85%); border-bottom: 1px solid var(--border); }
+.modal-head h2 { font-size: calc(17px * var(--font-scale)); }
+.modal-head .icon-button { margin: -2px -6px -2px 0; }
+.modal-body { padding: var(--dialog-pad); min-width: 0; }
+.modal-body > p { font-size: calc(13px * var(--font-scale)); }
+.modal-body > p + p { margin-top: 12px; }
+.modal-intro { font-size: calc(12px * var(--font-scale)) !important; margin-bottom: 18px; }
+.modal-foot { position: sticky; bottom: 0; z-index: 1; justify-content: flex-end; flex-wrap: wrap; background: var(--surface-subtle); border-top: 1px solid var(--border); }
+.modal-foot > * { max-width: 100%; min-width: 0; }
+.stack-form > label:not(:first-child) { margin-top: 18px; }
+.preview-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 18px; background: var(--primary-soft); border-radius: var(--radius-sm); margin-bottom: 21px; }
+.preview-metrics span { display: block; color: var(--primary-text); font-size: calc(11px * var(--font-scale)); }
+.preview-metrics strong { display: block; font-size: calc(20px * var(--font-scale)); margin-top: 6px; color: var(--primary-text); font-variant-numeric: tabular-nums; line-height: 1.3; }
+.confirmation-list { margin: 16px 0 22px; }
+.confirmation-list > div { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 16px; margin-bottom: 13px; font-size: calc(12px * var(--font-scale, 1)); }
+.confirmation-list dt { color: var(--muted); }
+.confirmation-list dd { margin: 0; overflow-wrap: anywhere; }
+.model-chip-list { display: flex; flex-wrap: wrap; gap: 5px; }
+.model-chip-list .badge { white-space: normal; overflow-wrap: anywhere; }
+.consent { display: flex; align-items: flex-start; gap: 11px; font-size: calc(12px * var(--font-scale)); cursor: pointer; padding: 15px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-subtle); }
+.consent input[type="checkbox"] { margin-top: .18em; }
+.toast { position: fixed; z-index: 80; left: 50%; bottom: max(26px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 16px; width: max-content; max-width: min(580px, 100% - 32px); border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: var(--shadow-lift); font-size: calc(12px * var(--font-scale)); overflow-wrap: anywhere; animation: toast-in .24s var(--ease-out); }
+@keyframes toast-in { from { opacity: 0; transform: translate(-50%, 9px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.toast > svg { color: var(--primary-text); }
+.toast > span { min-width: 0; max-height: min(30dvh, 12em); overflow-y: auto; }
+.toast > .icon-button { width: 36px; height: 36px; }
+@media (max-width: 560px) {
+  .modal { max-height: calc(100dvh - 24px); }
+  .modal-head, .modal-foot { padding-block: 12px; }
+  .modal-foot .button { flex: 1 1 auto; }
+  .preview-metrics { padding: 13px; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+  .confirmation-list > div { grid-template-columns: 67px minmax(0, 1fr); gap: 10px; }
+  .toast { bottom: max(15px, env(safe-area-inset-bottom)); }
+}
+@media (max-height: 520px), (max-width: 560px) {
+  .modal-foot { position: static; }
+  .modal { scroll-padding-bottom: 12px; }
+}
+
+/* 0.6.2：模型候选是独立 Teleport 浮层，不受 dialog 裁剪和 sticky 页脚挤压。
+   top-layer Popover 的 UA 规则含 inset:0/margin:auto/overflow:auto，必须显式复位；
+   inset 与 margin 用 !important 是因为 Popover 的 UA !important 声明会覆盖普通作者声明。 */
+.model-combobox-list {
+  position: fixed;
+  z-index: 1200;
+  inset: auto !important;
+  margin: 0 !important;
+  top: var(--combo-top) !important;
+  bottom: var(--combo-bottom) !important;
+  left: var(--combo-left) !important;
+  right: auto !important;
+  width: var(--combo-width);
+  max-height: var(--combo-max-height, min(18rem, calc(100dvh - 24px)));
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 16px 38px color-mix(in srgb, var(--text) 18%, transparent);
+}
+.model-combobox-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: calc(13px * var(--font-scale, 1));
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.model-combobox-list li:hover,
+.model-combobox-list li.active {
+  background: var(--surface-subtle);
+}
+.model-combobox-list li.selected {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}

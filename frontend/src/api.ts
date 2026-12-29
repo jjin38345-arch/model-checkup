@@ -1,4 +1,4 @@
-import type { EffortLevels, AppPreferences, AppStatus, CaseEdit, Catalog, DubiasCheck, FingerprintStatus, ModelList, Preview, ProbeResult, Profile, QuestionPack, RerunPreview, RescorePreview, RescoreSummary, RunConfig, RunDetail, RunPage, RunQuery, RuntimeInfo, Schedule, ScheduleCreate, SchedulePatch, SchedulePreview, ScheduleResult, UpdateCheck } from './types'
+import type { EffortLevels, AppPreferences, AppStatus, CaseEdit, Catalog, DubiasCheck, FingerprintStatus, ModelList, Preview, ProbeResult, Profile, QuestionPack, RerunPreview, RescorePreview, RescoreSummary, RunConfig, RunDetail, RunPage, RunQuery, RuntimeInfo, Schedule, ScheduleCreate, SchedulePatch, SchedulePreview, ScheduleResult, UpdateCheck, TestPreset, TestResult } from './types'
 
 let csrf = ''
 export function clearSession() { csrf = '' }
@@ -8,8 +8,9 @@ export class CancelledError extends Error {
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); this.name = 'ApiError' }
 }
-async function request<T>(path: string, method = 'GET', body?: unknown, allowEmpty = false, timeout = 60000, signal?: AbortSignal): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json' }
+async function request<T>(path: string, method = 'GET', body?: unknown, allowEmpty = false, timeout = 60000, signal?: AbortSignal, extra?: Record<string, string>): Promise<T> {
+  const sentWith = csrf
+  const headers: Record<string, string> = { ...extra, Accept: 'application/json' }
   if (method !== 'GET') {
     headers['Content-Type'] = 'application/json'
     headers['X-CSRF-Token'] = csrf
@@ -31,7 +32,7 @@ async function request<T>(path: string, method = 'GET', body?: unknown, allowEmp
   }
   const data = response.status === 204 ? null : await response.json().catch(() => null)
   if (!response.ok) {
-    if (response.status === 401 && !['/vault/setup', '/vault/unlock', '/session'].includes(path)) {
+    if (response.status === 401 && sentWith === csrf && !['/vault/setup', '/vault/unlock', '/session'].includes(path)) {
       clearSession()
       window.dispatchEvent(new Event('vault-session-expired'))
     }
@@ -41,8 +42,25 @@ async function request<T>(path: string, method = 'GET', body?: unknown, allowEmp
   return data as T
 }
 const segment = encodeURIComponent
+const connectionHeaders = (version?: string | null) => version ? { 'X-Connection-Version': version } : undefined
+export function newRequestId() {
+  return crypto.randomUUID()
+}
+function confirmed<T>(path: string, body: unknown, revision: string, requestId: string) {
+  return request<T>(path, 'POST', body, false, 60000, undefined, {
+    'X-Preview-Revision': revision, 'X-Request-Id': requestId,
+  })
+}
+function runQuery(params: RunQuery) {
+  const query = new URLSearchParams()
+  if (params.status) query.set('status', params.status)
+  if (params.query?.trim()) query.set('q', params.query.trim())
+  if (params.case_id) query.set('case_id', params.case_id)
+  if (params.outcome) query.set('outcome', params.outcome)
+  return query
+}
 export const api = {
-  status: () => request<AppStatus>('/status'),
+  status: (signal?: AbortSignal) => request<AppStatus>('/status', 'GET', undefined, false, 8000, signal),
   session: async () => { const value = await request<{ csrf: string }>('/session'); csrf = value.csrf },
   authenticate: async (password: string, setup: boolean) => {
     const value = await request<{ csrf: string }>(`/vault/${setup ? 'setup' : 'unlock'}`, 'POST', { password })
@@ -63,33 +81,38 @@ export const api = {
   deleteProfile: (id: string) => request<void>(`/profiles/${segment(id)}`, 'DELETE', undefined, true),
   effortLevels: () => request<EffortLevels>('/effort-levels'),
   models: (id: string) => request<ModelList>(`/profiles/${segment(id)}/models`),
-  refreshModels: (id: string) => request<ModelList>(`/profiles/${segment(id)}/models/refresh`, 'POST', {}),
-  probeProfile: (id: string, body: { model: string; prompt: string }, signal?: AbortSignal) => request<ProbeResult>(`/profiles/${segment(id)}/probe`, 'POST', body, false, 90000, signal),
+  refreshModels: (id: string, version?: string | null) => request<ModelList>(`/profiles/${segment(id)}/models/refresh`, 'POST', {}, false, 60000, undefined, connectionHeaders(version)),
+  probeProfile: (id: string, body: { model: string; prompt: string }, signal?: AbortSignal, version?: string | null) => request<ProbeResult>(`/profiles/${segment(id)}/probe`, 'POST', body, false, 90000, signal, connectionHeaders(version)),
   catalog: () => request<Catalog>('/catalog'),
   packs: () => request<QuestionPack[]>('/packs'),
   deletePack: (hash: string) => request<void>(`/packs/${segment(hash)}`, 'DELETE', undefined, true),
   importPack: (body: unknown) => request<QuestionPack>('/packs/import', 'POST', body),
+  presets: () => request<TestPreset[]>('/presets'),
+  savePreset: (name: string, config: RunConfig) => request<TestPreset>('/presets', 'POST', { name, config }),
+  renamePreset: (id: string, name: string) => request<TestPreset>(`/presets/${segment(id)}`, 'PATCH', { name }),
+  deletePreset: (id: string) => request<void>(`/presets/${segment(id)}`, 'DELETE', undefined, true),
   preview: (body: RunConfig) => request<Preview>('/runs/preview', 'POST', body),
-  createRun: (body: RunConfig) => request<{ id: string }>('/runs', 'POST', body),
+  createRun: (body: RunConfig, revision: string, requestId: string) => confirmed<{ id: string }>('/runs', body, revision, requestId),
   rerunPreview: (id: string) => request<RerunPreview>(`/runs/${segment(id)}/rerun-preview`),
-  rerun: (id: string, revision: string) => request<{ id: string }>(`/runs/${segment(id)}/rerun`, 'POST', { revision }),
+  rerun: (id: string, revision: string, requestId: string) => confirmed<{ id: string }>(`/runs/${segment(id)}/rerun`, { revision }, revision, requestId),
   runs: (params: RunQuery = {}) => {
     const query = new URLSearchParams({ limit: String(params.limit ?? 25), offset: String(params.offset ?? 0) })
-    if (params.status) query.set('status', params.status)
-    if (params.query?.trim()) query.set('q', params.query.trim())
+    runQuery(params).forEach((v, k) => query.set(k, v))
     return request<RunPage>(`/runs?${query}`)
   },
-  runIds: (params: Pick<RunQuery, 'status' | 'query'> & { excludeLive?: boolean } = {}) => {
-    const query = new URLSearchParams()
-    if (params.status) query.set('status', params.status)
-    if (params.query?.trim()) query.set('q', params.query.trim())
+  runIds: (params: RunQuery & { excludeLive?: boolean } = {}) => {
+    const query = runQuery(params)
     if (params.excludeLive) query.set('exclude_live', 'true')
     const suffix = query.size ? `?${query}` : ''
     return request<{ ids: string[]; total: number }>(`/runs/ids${suffix}`)
   },
   run: (id: string) => request<RunDetail>(`/runs/${segment(id)}`),
+  runSummary: (id: string, since?: number) => request<RunDetail>(
+    `/runs/${segment(id)}?view=summary${since === undefined ? '' : `&since=${since}`}`,
+  ),
+  result: (id: string, result: string) => request<TestResult>(`/runs/${segment(id)}/results/${segment(result)}`),
   rescorePreview: (id: string) => request<RescorePreview>(`/runs/${segment(id)}/rescore-preview`),
-  rescore: (id: string, revision: number) => request<{ run: RunDetail; summary: RescoreSummary }>(`/runs/${segment(id)}/rescore`, 'POST', { revision }),
+  rescore: (id: string, revision: number) => request<{ summary: RescoreSummary }>(`/runs/${segment(id)}/rescore?view=receipt`, 'POST', { revision }),
   deleteRun: (id: string) => request<void>(`/runs/${segment(id)}`, 'DELETE', undefined, true),
   deleteRuns: (ids: string[]) => request<{ deleted: string[]; skipped: string[] }>('/runs/delete', 'POST', { ids }),
   schedules: () => request<Schedule[]>('/schedules'),
@@ -99,9 +122,10 @@ export const api = {
   updateSchedule: (id: string, body: SchedulePatch) => request<Schedule>(`/schedules/${segment(id)}`, 'PATCH', body),
   deleteSchedule: (id: string) => request<void>(`/schedules/${segment(id)}`, 'DELETE', undefined, true),
   scheduleResults: (id: string) => request<ScheduleResult[]>(`/schedules/${segment(id)}/results`),
-  cancel: (id: string) => request<void>(`/runs/${segment(id)}/cancel`, 'POST', {}, true),
-  retry: (id: string) => request<{ id: string; retrying: number }>(`/runs/${segment(id)}/retry`, 'POST', {}),
-  review: (id: string, result: string, body: { score: number; note: string }) => request<void>(`/runs/${segment(id)}/results/${segment(result)}/review`, 'POST', body, true),
+  cancel: (id: string) => request<void>(`/runs/${segment(id)}/cancel?view=receipt`, 'POST', {}, true),
+  retryPreview: (id: string) => request<Preview & { retrying: number }>(`/runs/${segment(id)}/retry-preview`, 'POST', {}),
+  retry: (id: string, revision: string, requestId: string) => confirmed<{ id: string; retrying: number }>(`/runs/${segment(id)}/retry`, {}, revision, requestId),
+  review: (id: string, result: string, body: { score: number; note: string }) => request<void>(`/runs/${segment(id)}/results/${segment(result)}/review?view=receipt`, 'POST', body, true),
   events: (id: string) => new EventSource(`/api/runs/${segment(id)}/events`, { withCredentials: true }),
   exportUrl: (id: string, format: 'json' | 'csv') => `/api/runs/${segment(id)}/export/${format}`,
   fingerprints: () => request<FingerprintStatus>('/fingerprints'),

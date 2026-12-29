@@ -11,9 +11,10 @@ import xml.etree.ElementTree as ET
 from defusedxml import ElementTree as SafeET
 from defusedxml.common import DefusedXmlException
 
+from .outcomes import is_blocked, is_truncated
 from .watermark import watermark_in_text
 
-SCORING_VERSION = "rules-v2"
+SCORING_VERSION = "rules-v3"
 MAX_SVG_BYTES = 256 * 1024
 MAX_ANSWER_BYTES = 1024 * 1024
 SVG_NS = "http://www.w3.org/2000/svg"
@@ -282,7 +283,11 @@ def score_svg_art(case: dict, text: str) -> dict:
 
 def score_html_anim(text: str, watermark: str | None = None) -> dict:
     code, _ = _find_block(text, ("html", "htm", ""), r"<!DOCTYPE html|<html\b", r"</html>")
+    if code is None and re.search(r"<!DOCTYPE html|<html\b", text, re.I):
+        raise UnsafeSVG("HTML 结构不完整，无法安全预览")
     wrapped = False
+    if code is not None and not re.search(r"</html\s*>", code, re.I):
+        raise UnsafeSVG("HTML 结构不完整，无法安全预览")
     if code is None:
         code, _ = _find_block(text, ("svg", "xml", ""), r"<svg\b", r"</svg>")
         if code is None:
@@ -292,6 +297,8 @@ def score_html_anim(text: str, watermark: str | None = None) -> dict:
         raise UnsafeSVG("HTML 超出 512 KiB 限制")
     if not re.search(r"<svg\b", code, re.I):
         raise UnsafeSVG("HTML 里没有用 SVG 绘制")
+    if not re.search(r"</svg\s*>", code, re.I):
+        raise UnsafeSVG("SVG 结构不完整，无法预览")
     notes = ["只给了 SVG，已包装成网页预览" if wrapped else "HTML 已保存",
              "检测到动画 ✓" if _ANIMATION.search(code) else "未检测到动画代码 ✗"]
     result = {"status": "review", "score": None, "max_score": 100, "artifact_svg": None, "artifact_html": code}
@@ -438,8 +445,11 @@ def score_case(case: dict, response: dict) -> dict:
         valid_text = False
     if not valid_text:
         return result("failed", "答案类型无效或超出大小限制")
-    if response.get("finish_reason") in {"length", "max_tokens", "max_output_tokens", "content_filter", "incomplete"}:
-        return result("failed", "答案被截断或拦截，不能用部分内容判定通过")
+    if is_truncated(response):
+        return {"status": "truncated", "score": None, "max_score": 100,
+                "reason": "上游已达到输出上限，未获得完整答案。本项不计分，可调整预算后单独重测。"}
+    if is_blocked(response):
+        return result("failed", "上游拦截、拒绝或未完成回答，不能用部分内容判定通过")
     if response.get("tool_calls"):
         return result("failed", "工具调用尚未完成，缺少最终答案")
     scorer = case.get("scorer")

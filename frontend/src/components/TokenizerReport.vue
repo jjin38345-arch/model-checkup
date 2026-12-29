@@ -8,8 +8,8 @@ const title = computed(() => {
   const r = props.report
   if (!r.verdict || !r.top) return r.error ? '分词器探测未完成' : '分词器探测没有结论'
   if (r.verdict === 'exact') return `分词器：${r.top.series}（${r.top.lab}）`
-  if (r.verdict === 'related') return `接近 ${r.top.series} 的未收录分词器`
-  return '未收录的分词器'
+  if (r.verdict === 'related') return `库内接近 ${r.top.series}，未精确匹配`
+  return '未匹配到库内分词器'
 })
 const claim = computed(() => {
   const c = props.report.claim
@@ -30,17 +30,18 @@ const claim = computed(() => {
     </div>
     <strong class="title">{{ title }}</strong>
     <p v-if="claim" class="claim" :class="`tone-${claim.tone}`">{{ claim.text }}</p>
-    <p v-if="report.baseline_drift" class="warning">两次对照请求的 token 数不同：上游加入了长度会变化的隐藏内容，结果可能有偏差。</p>
+    <p class="note">{{ report.requests }} 次短请求<template v-if="report.answered != null"> · {{ report.answered }} 项有效探测</template><template v-if="report.bank"> · 参考库 {{ report.bank.classes }} 类（{{ report.bank.generated_at.slice(0, 10) }}）</template> · 分词器结果不参与指纹排名</p>
+    <p v-if="report.baseline_drift" class="warning">两次对照请求的 token 数不同，可能存在额外开销，结果可能有偏差。</p>
     <p v-if="report.error" class="warning">{{ report.error }}</p>
     <template v-if="!compact">
-      <ol v-if="report.classes.length" class="classes">
+      <ol v-if="report.classes?.length" class="classes">
         <li v-for="item in report.classes" :key="item.id">
           <span class="series">{{ item.series }}<small> · {{ item.lab }}</small></span>
           <span class="matched">吻合 {{ item.matched }}/{{ item.compared }}</span>
           <span class="value">{{ percentage(item.exact + item.related) }}</span>
         </li>
       </ol>
-      <p class="note">共发出 {{ report.requests }} 条短请求，只比较接口返回的输入 token 数。很多模型共用同一种分词器，中转站也可能在本地估算用量，所以一致不能证明模型身份；结果不影响上面的指纹排名。</p>
+      <p class="note">只比较接口返回的输入 token 数。多种模型可能共用分词器，中转站也可能自行估算用量，一致不能证明模型身份。</p>
     </template>
   </section>
 </template>
@@ -53,7 +54,7 @@ const claim = computed(() => {
 .confidence { font-size: calc(12px * var(--font-scale, 1)); font-weight: 600; font-variant-numeric: tabular-nums; }
 .title { font-size: calc(13px * var(--font-scale, 1)); overflow-wrap: anywhere; }
 .claim, .warning, .note { font-size: calc(11px * var(--font-scale, 1)); overflow-wrap: anywhere; }
-.tone-good { color: var(--primary-text); }
+.tone-good { color: var(--success); }
 .tone-bad { color: var(--danger); }
 .tone-warning, .warning { color: var(--warning); }
 .tone-neutral, .note { color: var(--muted); }
@@ -62,4 +63,9 @@ const claim = computed(() => {
 .series { min-width: 0; overflow-wrap: anywhere; color: var(--text); }
 .value { text-align: right; min-width: 48px; }
 .compact .title { font-size: calc(12px * var(--font-scale, 1)); }
+@media (max-width: 540px) {
+  .classes li { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
+  .series { grid-column: 1 / -1; }
+  .heading { flex-wrap: wrap; }
+}
 </style>

@@ -63,7 +63,7 @@ def test_offline_rescore_preview_apply_repeat_export_and_zero_gateway(tmp_path):
         assert preview_response.status_code == 200
         preview = preview_response.json()
         assert preview["revision"] == revision
-        assert (preview["eligible"], preview["skipped"], preview["changed"], preview["scoring_version"]) == (3, 7, 1, "rules-v2")
+        assert (preview["eligible"], preview["skipped"], preview["changed"], preview["scoring_version"]) == (3, 7, 1, "rules-v3")
         assert not preview.get("answer") and all("answer" not in item for item in preview["items"])
         assert storage.revision("rescore-synthetic") == revision
         assert "rescore_history" not in storage.run("rescore-synthetic")
@@ -77,7 +77,7 @@ def test_offline_rescore_preview_apply_repeat_export_and_zero_gateway(tmp_path):
         assert results["candy"]["status"] == "passed" and results["candy"]["score"] == 100
         assert results["candy"]["last_rescore"]["previous"]["status"] == "failed"
         assert results["candy"]["rescore_history"][0]["source"] == "user"
-        assert results["candy"]["scoring_version"] == "rules-v2"
+        assert results["candy"]["scoring_version"] == "rules-v3"
         assert results["request-error"]["status"] == "error" and "last_rescore" not in results["request-error"]
         assert results["truncated"]["status"] == "failed" and "last_rescore" not in results["truncated"]
         assert results["svg"]["status"] == "review" and "last_rescore" not in results["svg"]
@@ -90,18 +90,19 @@ def test_offline_rescore_preview_apply_repeat_export_and_zero_gateway(tmp_path):
         assert json.dumps(exported, ensure_ascii=False).find("offline_rescore") >= 0
         exported_csv = client.get("/api/runs/rescore-synthetic/export/csv").content.decode("utf-8-sig")
         rows = list(csv.reader(io.StringIO(exported_csv)))
-        assert rows[0][-3:] == ["评分规则", "重判时间", "重判来源"]
+        assert rows[0][10:13] == ["评分规则", "重判时间", "重判来源"]
         candy_row = next(row for row in rows if row and row[1] == "candy")
-        assert candy_row[-3] == "rules-v2" and candy_row[-1] == "user"
-        # 跳过项保留原规则版本，不能被 CSV 误标成 rules-v2。
+        assert candy_row[10] == "rules-v3" and candy_row[12] == "user"
+        # 跳过项保留原规则版本，不能被 CSV 误标成 rules-v3。
         svg_row = next(row for row in rows if row and row[1] == "svg")
-        assert svg_row[-3] == "rules-v1" and svg_row[-2] == "" and svg_row[-1] == ""
+        assert svg_row[10] == "rules-v1" and svg_row[11] == "" and svg_row[12] == ""
         error_row = next(row for row in rows if row and row[1] == "request-error")
-        assert error_row[-3] == "rules-v1"
+        assert error_row[10] == "rules-v1"
 
         second_preview = client.get("/api/runs/rescore-synthetic/rescore-preview").json()
         assert second_preview["changed"] == 0
-        second = client.post("/api/runs/rescore-synthetic/rescore", headers=headers, json={"revision": second_preview["revision"]})
+        second = client.post("/api/runs/rescore-synthetic/rescore?view=receipt", headers=headers, json={"revision": second_preview["revision"]})
+        assert "run" not in second.json() and "answer" not in second.text
         assert second.status_code == 200 and second.json()["summary"]["changed"] == 0
         repeated = client.get("/api/runs/rescore-synthetic").json()
         candy = next(item for item in repeated["results"] if item["id"] == "candy")

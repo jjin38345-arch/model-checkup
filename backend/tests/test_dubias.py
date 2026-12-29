@@ -7,6 +7,7 @@ import struct
 from pathlib import Path
 
 import pytest
+from run_client import start_run
 
 import app.dubias_store as ds
 import app.fingerprint as fp
@@ -66,7 +67,7 @@ def test_challenges_follow_upstream_ranges():
 def test_bundled_status_and_snapshot(tmp_path):
     store = DubiasStore(tmp_path)
     status = store.status()
-    assert status["engine"] == "dubias" and len(status["coverage"]) == 89
+    assert status["engine"] == "dubias" and len(status["coverage"]) == 90
     assert {f["name"] for f in status["families"]} >= {"GPT", "Claude", "Gemini", "DeepSeek", "Qwen"}
     snapshot = store.snapshot()
     assert snapshot["id"] == "db-" + hashlib.sha256(DETECTOR_RAW).hexdigest() == status["active"]
@@ -119,7 +120,7 @@ def test_update_activate_rollback_and_delete(tmp_path, monkeypatch):
     raw, detector = revised()
     requested = serve(monkeypatch, raw, detector, fail_first=True)
     check = store.check()
-    assert check["status"] == "available" and check["remote"]["models"] == 89
+    assert check["status"] == "available" and check["remote"]["models"] == 90
     status = store.update()
     new = "db-" + hashlib.sha256(detector).hexdigest()
     assert status["active"] == new and len(status["versions"]) == 2
@@ -196,7 +197,7 @@ def test_dubias_classify_matches_vendor(tmp_path, monkeypatch):
     assert result["verdict"] == "ranked" and result["name"] == vendor["prediction_name"] == "claude-opus-4.8"
     assert result["family"] == "Claude" and math.isclose(result["probability"], vendor["probability"], rel_tol=1e-12)
     assert [c["id"] for c in result["candidates"]] == [r["model"] for r in vendor["results"][:10]]
-    assert len(result["candidates"]) == 10 and result["reference_models"] == 89 and "不是身份证明" in result["reason"]
+    assert len(result["candidates"]) == 10 and result["reference_models"] == 90 and "不是身份证明" in result["reason"]
     partial = eng.classify([case["outputs"][0]["text"], "拒绝", ""], snapshot)
     assert partial["verdict"] == "partial" and partial["probability"] is None
     insufficient = eng.classify(["", "", ""], snapshot)
@@ -375,7 +376,7 @@ def test_run_with_tokenizer_probe_and_engine_settings(tmp_path):
         preview = client.post("/api/runs/preview", headers=headers, json=body).json()
         assert preview["requests"] == 6 + fp.TOKENIZER_MAX_REQUESTS and preview["worst_requests"] == 12 + 2 * fp.TOKENIZER_MAX_REQUESTS and any("分词器" in w for w in preview["warnings"])
         client.patch("/api/settings", headers=headers, json={"fingerprint_engine": "dubias"})
-        rid = client.post("/api/runs", headers=headers, json=body).json()["id"]
+        rid = start_run(client, headers, body).json()["id"]
         client.get(f"/api/runs/{rid}/events")
         report = client.get(f"/api/runs/{rid}").json()
         assert report["fingerprint_engine"] == "dubias" and report["fingerprint_version"].startswith("db-")

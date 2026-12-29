@@ -103,6 +103,14 @@ async def test_all_failed_samples_stop_after_six_retryable_http_errors(tmp_path)
     assert len(result["fingerprint"]["diagnostics"]) == 6
 
 
+async def test_insufficient_returned_samples_remain_observations_not_retry_targets(tmp_path):
+    engine, gateway, runner, config, profile, case = setup_runner(tmp_path, outcomes=["short"] * 6)
+    result = await run_case(engine, gateway, runner, config, profile, case)
+    assert result["status"] == "observed" and result["fingerprint"]["used_outputs"] == 0
+    assert len(gateway.calls) == 6 and result["answer"].count("short") == 6
+    assert not runner.retry_jobs({"config": config.model_dump(), "results": [result]})
+
+
 async def test_three_valid_but_unknown_result_does_not_trigger_more_sampling(tmp_path, monkeypatch):
     engine, gateway, runner, config, profile, case = setup_runner(tmp_path)
     original = engine.classify
@@ -137,6 +145,38 @@ async def test_both_engines_sample_independently_and_keep_one_engine_success(tmp
     assert fingerprint["used_outputs"] == 3 and result["status"] == "observed"
     assert len(fingerprint["dubias"]["diagnostics"]) == 6
     assert len(fingerprint["modeltrace"]["diagnostics"]) == 3
+
+
+async def test_cancelled_tokenizer_keeps_the_completed_fingerprint(tmp_path, monkeypatch):
+    from app.storage import Storage
+    from app.vault import Vault
+
+    engine, gateway, runner, config, profile, case = setup_runner(tmp_path, probe=True)
+    store = Storage(tmp_path / "probe.sqlite3")
+    vault = Vault(store, 60)
+    _, session = vault.setup("simulation-only")
+    config.profile_id = vault.encrypt_profile(session, "mock", KEY, "chat", "https://example.com")["id"]
+    runner.storage, runner.vault = store, vault
+    started = asyncio.Event()
+
+    async def pending(ask, model):
+        started.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(engine, "probe_tokenizer", pending)
+    try:
+        rid = runner.create(config, session)
+        await asyncio.wait_for(started.wait(), 5)
+        run = await runner.cancel(rid)
+        assert run["status"] == "cancelled" and run["completed"] == 1
+        row = run["results"][0]
+        assert row["status"] == "observed" and row["fingerprint"]["used_outputs"] == 3
+        assert "取消" in row["fingerprint"]["tokenizer"]["error"]
+        assert row["answer"] and row["metrics"]["output_tokens"] == 1050
+        assert len(gateway.calls) == 3 and runner.retry_jobs(run) == []
+    finally:
+        await runner.shutdown()
+        store.close()
 
 
 async def test_cancellation_waits_for_scoring_worker_before_returning(tmp_path, monkeypatch):
@@ -265,4 +305,3 @@ async def test_direct_both_classify_splits_by_each_pool_length_not_total(tmp_pat
     result = engine.classify(valid, snapshot)
     assert result["dubias"]["used_outputs"] == 3 and result["modeltrace"]["used_outputs"] == 3
     assert len(result["dubias"]["diagnostics"]) == 4 and len(result["modeltrace"]["diagnostics"]) == 3
-

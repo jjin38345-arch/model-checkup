@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from app import gateway as api
 from app.config import Settings
 from app.main import create_app
+from run_client import start_run
 
 REJECT = {"error": {"message": "Unsupported value: 'disabled' is not supported with the 'gpt-6.3-astra' model. "
                                "Supported values are: 'none', 'low', 'medium', 'high', 'xhigh', and 'max'.",
@@ -67,7 +68,7 @@ def start(tmp_path, gateway, model, protocol="responses"):
 
 
 def run_probe(client, headers, profile, model):
-    rid = client.post("/api/runs", headers=headers, json={"profile_id": profile["id"], "models": [model], "case_ids": ["compatibility.degrade"]}).json()["id"]
+    rid = start_run(client, headers, {"profile_id": profile["id"], "models": [model], "case_ids": ["compatibility.degrade"]}).json()["id"]
     client.get(f"/api/runs/{rid}/events")
     return client.get(f"/api/runs/{rid}").json()["results"][0]
 

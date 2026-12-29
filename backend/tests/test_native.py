@@ -4,12 +4,14 @@ import io
 import json
 import logging
 import socket
+import sqlite3
 import sys
 
 import pytest
 
 from app import native
 from app.diagnostics import LOGGER_NAME, configure_diagnostics, log_internal_error
+from app.storage import Storage
 
 
 def test_default_data_dir_override_writable_and_fallback(monkeypatch, tmp_path):
@@ -31,24 +33,206 @@ def test_default_data_dir_override_writable_and_fallback(monkeypatch, tmp_path):
     assert migrated == [portable]
 
 
-def test_legacy_migration_copies_atomically_and_never_moves(monkeypatch, tmp_path):
+def library_dirs(monkeypatch, tmp_path):
     legacy, target = tmp_path / "legacy", tmp_path / "portable"
+    monkeypatch.setattr(native, "legacy_data_dir", lambda: legacy)
+    monkeypatch.setattr(native, "portable_data_dir", lambda: target)
+    monkeypatch.delenv("BENCH_DATA_DIR", raising=False)
+    return legacy, target
+
+
+def legacy_library(monkeypatch, tmp_path):
+    legacy, target = library_dirs(monkeypatch, tmp_path)
     (legacy / "nested").mkdir(parents=True)
     target.mkdir()
-    (legacy / "bench.sqlite3").write_bytes(b"synthetic-database")
+    db = Storage(legacy / "bench.sqlite3")
+    db.set_meta("test", {"source": "legacy"})
+    db.close()
     (legacy / "nested" / "manifest.json").write_text('{"ok":true}', encoding="utf-8")
     (legacy / native.LOCK_NAME).write_bytes(b"lock")
-    monkeypatch.setattr(native, "legacy_data_dir", lambda: legacy)
+    return legacy, target
+
+
+def test_legacy_migration_copies_atomically_and_never_moves(monkeypatch, tmp_path):
+    legacy, target = legacy_library(monkeypatch, tmp_path)
+    original = (legacy / "bench.sqlite3").read_bytes()
     native._migrate_legacy(target)
-    assert (target / "bench.sqlite3").read_bytes() == b"synthetic-database"
+    db = Storage(target / "bench.sqlite3")
+    assert db.meta("test") == {"source": "legacy"}
+    db.close()
     assert (target / "nested" / "manifest.json").is_file()
     assert not (target / native.LOCK_NAME).exists()
-    assert not list(target.glob(".migrating-*"))
-    assert (legacy / "bench.sqlite3").read_bytes() == b"synthetic-database"
+    assert not list(tmp_path.glob(".migrating-*"))
+    assert (legacy / "bench.sqlite3").read_bytes() == original
     # 目标已有数据库时不覆盖现有数据。
+    migrated = (target / "bench.sqlite3").read_bytes()
     (legacy / "bench.sqlite3").write_bytes(b"changed")
     native._migrate_legacy(target)
-    assert (target / "bench.sqlite3").read_bytes() == b"synthetic-database"
+    assert (target / "bench.sqlite3").read_bytes() == migrated
+
+
+def test_migration_recovers_wal_on_staged_copy(monkeypatch, tmp_path):
+    legacy, target = legacy_library(monkeypatch, tmp_path)
+    # 合成尚未检查点合并的提交，不操作真实数据。
+    db = Storage(legacy / "bench.sqlite3")
+    try:
+        db.set_meta("new-in-wal", 42)
+        assert (legacy / "bench.sqlite3-wal").stat().st_size > 0
+        native._migrate_legacy(target)
+        assert db.meta("new-in-wal") == 42
+    finally:
+        db.close()
+    migrated = Storage(target / "bench.sqlite3")
+    try:
+        assert migrated.meta("new-in-wal") == 42
+    finally:
+        migrated.close()
+
+
+@pytest.mark.parametrize("step", ["copy", "validate", "replace"])
+def test_failed_migration_preserves_source_and_retries(monkeypatch, tmp_path, step):
+    legacy, target = legacy_library(monkeypatch, tmp_path)
+    original = (legacy / "bench.sqlite3").read_bytes()
+
+    def fail(*args, **kwargs):
+        if step == "replace":
+            assert (args[0] / "bench.sqlite3").is_file() and args[1] == target
+        raise OSError("synthetic migration failure")
+
+    with monkeypatch.context() as patch:
+        owner, name = {"copy": (native.shutil, "copy"), "validate": (native, "_validate_migration"),
+                       "replace": (native.os, "replace")}[step]
+        patch.setattr(owner, name, fail)
+        with pytest.raises(native.NativeError, match="不会创建空库"):
+            native.default_data_dir()
+    assert (legacy / "bench.sqlite3").read_bytes() == original
+    assert not (target / "bench.sqlite3").exists() and not (target / "nested").exists()
+    assert not list(tmp_path.glob(".migrating-*"))
+    assert native.default_data_dir() == target
+    assert (target / "bench.sqlite3").is_file() and (target / "nested" / "manifest.json").is_file()
+
+
+@pytest.mark.parametrize("corrupt", [b"not-sqlite", b""])
+def test_invalid_database_stops_windowed_startup_before_server(monkeypatch, tmp_path, corrupt):
+    legacy, target = legacy_library(monkeypatch, tmp_path)
+    (legacy / "bench.sqlite3").write_bytes(corrupt)
+    messages = []
+    monkeypatch.setattr(native, "WINDOWED", False)
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    monkeypatch.setattr(native, "_message_box", lambda text, error: messages.append((text, error)))
+    monkeypatch.setattr(native, "select_listener", lambda *a, **kw: pytest.fail("不应启动服务器"))
+    assert native.main(["--no-browser"]) == 1
+    assert messages and messages[0][1] and "不会创建空库" in messages[0][0]
+    assert not list(target.iterdir()) and not list(tmp_path.glob(".migrating-*"))
+    assert (legacy / "bench.sqlite3").read_bytes() == corrupt
+
+
+def test_foreign_sqlite_file_is_not_treated_as_an_empty_library(monkeypatch, tmp_path):
+    legacy, target = legacy_library(monkeypatch, tmp_path)
+    connection = sqlite3.connect(legacy / "bench.sqlite3")
+    try:
+        connection.execute("DROP TABLE profiles")
+        connection.commit()
+    finally:
+        connection.close()
+    with pytest.raises(native.NativeError, match="不会创建空库"):
+        native.default_data_dir()
+    assert not (target / "bench.sqlite3").exists()
+
+
+@pytest.mark.parametrize("fault", ["empty", "missing-table", "empty-tables"])
+def test_incomplete_portable_library_does_not_shadow_legacy(monkeypatch, tmp_path, fault, capsys):
+    legacy, target = legacy_library(monkeypatch, tmp_path)
+    original = (legacy / "bench.sqlite3").read_bytes()
+    db = target / "bench.sqlite3"
+    db.touch()
+    if fault == "missing-table":
+        connection = sqlite3.connect(db)
+        try:
+            connection.execute("CREATE TABLE meta(key TEXT, value TEXT)")
+            connection.commit()
+        finally:
+            connection.close()
+    elif fault == "empty-tables":
+        Storage(db).close()
+    before = db.read_bytes()
+    monkeypatch.setattr(native, "select_listener", lambda *a, **kw: pytest.fail("不应创建服务器"))
+    assert native.main(["--no-browser"]) == 1
+    error = capsys.readouterr().err
+    assert "不会创建空库" in error
+    if fault == "empty-tables":
+        assert "空表" in error and str(legacy) in error and str(target) in error
+    assert db.read_bytes() == before and (legacy / "bench.sqlite3").read_bytes() == original
+    assert not (target / native.LOCK_NAME).exists()
+
+
+def test_standalone_portable_distinguishes_missing_empty_and_initialized(monkeypatch, tmp_path):
+    legacy, target = library_dirs(monkeypatch, tmp_path)
+    database = target / "bench.sqlite3"
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", lambda *a, **kw: pytest.fail("首次启动不应预先打开数据库"))
+        assert native.default_data_dir() == target
+        assert not database.exists()
+    database.touch()
+    with pytest.raises(native.NativeError, match="便携数据库是空文件"):
+        native.default_data_dir()
+    assert database.read_bytes() == b""
+    Storage(database).close()
+    assert native.default_data_dir() == target
+    assert not legacy.exists()
+
+
+@pytest.mark.parametrize("insert", [
+    "INSERT INTO profiles VALUES ('p', 'name', '', 'protocol', '', '', '')",
+    "INSERT INTO runs(id, document) VALUES ('r', '{}')",
+    "INSERT INTO schedules(id, document) VALUES ('s', '{}')",
+])
+def test_empty_portable_checks_legacy_rows_in_wal_read_only(monkeypatch, tmp_path, insert):
+    legacy, target = library_dirs(monkeypatch, tmp_path)
+    old = legacy / "bench.sqlite3"
+    Storage(old).close()
+    Storage(target / "bench.sqlite3").close()
+    connect = sqlite3.connect
+
+    def read_only(path, **kwargs):
+        assert kwargs.get("uri") and path.endswith("?mode=ro")
+        return connect(path, **kwargs)
+
+    with contextlib.closing(connect(old)) as db:
+        if "schedules" not in insert:
+            db.execute("DROP TABLE schedules")  # 早期版本没有计划表。
+        monkeypatch.setattr(sqlite3, "connect", read_only)
+        assert native.default_data_dir() == target  # 两边都没有用户数据。
+        db.execute(insert)
+        db.commit()
+        assert (legacy / "bench.sqlite3-wal").stat().st_size > 0
+        with pytest.raises(native.NativeError, match="空表"):
+            native.default_data_dir()
+
+
+def test_portable_wal_data_takes_priority_over_locked_legacy(monkeypatch, tmp_path):
+    legacy, target = legacy_library(monkeypatch, tmp_path)
+    with native.DataDirectoryLock(legacy), contextlib.closing(Storage(target / "bench.sqlite3")) as db:
+        db.set_meta("test", {"source": "portable"})
+        assert (target / "bench.sqlite3-wal").stat().st_size > 0
+        assert native.default_data_dir() == target
+        assert db.meta("test") == {"source": "portable"}
+
+
+def test_legacy_migration_refuses_in_use_source_and_nonempty_destination(monkeypatch, tmp_path):
+    legacy, target = legacy_library(monkeypatch, tmp_path)
+    with native.DataDirectoryLock(legacy), pytest.raises(native.NativeError, match="迁移失败"):
+        native.default_data_dir()
+    (target / "existing").write_bytes(b"keep")
+    with pytest.raises(native.NativeError, match="已有文件"):
+        native.default_data_dir()
+    assert (target / "existing").read_bytes() == b"keep"
+    assert not (target / "bench.sqlite3").exists()
+    (target / "bench.sqlite3").write_bytes(b"portable")
+    monkeypatch.setattr(native, "_writable", lambda _: False)
+    with pytest.raises(native.NativeError, match="便携目录不可写"):
+        native.default_data_dir()
 
 
 def test_data_directory_lock_blocks_second_instance_and_releases(tmp_path):

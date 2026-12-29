@@ -7,6 +7,8 @@
     var mode = storage.getItem('model-checkup-theme');
     var accent = storage.getItem('model-checkup-accent');
     var motion = storage.getItem('model-checkup-motion');
+    var size = Number(storage.getItem('model-checkup-font-size'));
+    if ([14, 16, 18, 20].indexOf(size) !== -1) root.style.setProperty('--font-scale', String(size / 14));
     var colors = { warm: ['#b9363d', '#171413'], ocean: ['#1f6e9e', '#121b21'], forest: ['#2f7259', '#121a16'], violet: ['#6d50a8', '#18141f'], amber: ['#956013', '#191610'] };
     var dark = mode === 'dark' || (mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
     if (!Object.prototype.hasOwnProperty.call(colors, accent)) accent = 'warm';

@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+from run_client import retry_run, start_run
 from app.question_packs import EXAMPLE
 from app.fingerprint_updates import make_bundle
 from vendor.modeltrace.validation import BUNDLED_BANK
@@ -103,7 +104,8 @@ def test_edit_profile_preserves_key_and_reencrypts_metadata(client, key_patch):
     body = {"name": "edited", "base_url": "https://new.example.com/prefix/v1", "protocol": "responses", **key_patch}
     response = client.put(f"/api/profiles/{profile['id']}", headers=headers, json=body)
     assert response.status_code == 200
-    assert response.json() == {"id": profile["id"], "name": "edited", "base_url": "https://new.example.com/prefix", "protocol": "responses", "masked": profile["masked"], "model_cache": None}
+    assert response.json()["connection_version"] != profile["connection_version"]
+    assert {k: v for k, v in response.json().items() if k != "connection_version"} == {"id": profile["id"], "name": "edited", "base_url": "https://new.example.com/prefix", "protocol": "responses", "masked": profile["masked"], "model_cache": None}
     assert original_key not in response.text
     after = storage.profile(profile["id"])
     assert before["nonce"] != after["nonce"] and before["ciphertext"] != after["ciphertext"]
@@ -371,12 +373,12 @@ def test_retry_reruns_only_failed_items(tmp_path):
         headers = unlock(client)
         profile = client.post("/api/profiles", headers=headers, json={"name": "mock", "base_url": "https://api.example.com/v1", "key": "sk-not-real"}).json()
         cases = [c["id"] for c in client.get("/api/catalog").json()["cases"] if c["module"] not in {"fingerprint", "svg", "vision"}][:2]
-        rid = client.post("/api/runs", headers=headers, json={"profile_id": profile["id"], "models": ["mock-model"], "case_ids": cases}).json()["id"]
+        rid = start_run(client, headers, {"profile_id": profile["id"], "models": ["mock-model"], "case_ids": cases}).json()["id"]
         client.get(f"/api/runs/{rid}/events")
         first = client.get(f"/api/runs/{rid}").json()
         assert first["status"] == "completed" and all(r["status"] == "error" for r in first["results"])
         gateway.fail = False
-        response = client.post(f"/api/runs/{rid}/retry", headers=headers)
+        response = retry_run(client, headers, rid)
         assert response.status_code == 202 and response.json()["retrying"] == 2
         client.get(f"/api/runs/{rid}/events")
         second = client.get(f"/api/runs/{rid}").json()
@@ -384,7 +386,7 @@ def test_retry_reruns_only_failed_items(tmp_path):
         assert all(r["status"] != "error" and r["previous_errors"] for r in second["results"])
         assert len(second["retry_history"]) == 1
         calls = gateway.calls
-        assert client.post(f"/api/runs/{rid}/retry", headers=headers).status_code == 400
+        assert retry_run(client, headers, rid).status_code == 400
         assert gateway.calls == calls
 
 
@@ -399,7 +401,7 @@ def test_html_artifact_is_sandboxed_and_reviewable(tmp_path):
     with TestClient(create_app(settings, HtmlGateway())) as client:
         headers = unlock(client)
         profile = client.post("/api/profiles", headers=headers, json={"name": "mock", "base_url": "https://api.example.com/v1", "key": "sk-not-real"}).json()
-        rid = client.post("/api/runs", headers=headers, json={"profile_id": profile["id"], "models": ["mock-model"], "case_ids": ["svg.pelican"]}).json()["id"]
+        rid = start_run(client, headers, {"profile_id": profile["id"], "models": ["mock-model"], "case_ids": ["svg.pelican"]}).json()["id"]
         client.get(f"/api/runs/{rid}/events")
         result = client.get(f"/api/runs/{rid}").json()["results"][0]
         assert result["status"] == "review" and result["artifact_url"].endswith("/artifact.html")
@@ -418,7 +420,7 @@ def test_html_artifact_is_sandboxed_and_reviewable(tmp_path):
 def test_rerun_route_requires_revision_and_rejects_stale_confirmation(client):
     headers = unlock(client)
     profile = client.post("/api/profiles", headers=headers, json={"name": "mock", "base_url": "https://api.example.com/v1", "key": "sk-not-real-1111"}).json()
-    source = client.post("/api/runs", headers=headers, json={"profile_id": profile["id"], "models": ["mock-model"], "case_ids": ["ability.candy"]}).json()["id"]
+    source = start_run(client, headers, {"profile_id": profile["id"], "models": ["mock-model"], "case_ids": ["ability.candy"]}).json()["id"]
     client.get(f"/api/runs/{source}/events")
     assert client.get(f"/api/runs/{source}/rerun-preview").status_code == 200
     assert client.post(f"/api/runs/{source}/rerun", headers=headers).status_code == 422

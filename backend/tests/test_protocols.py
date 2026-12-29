@@ -219,6 +219,57 @@ class ProtocolTests(unittest.TestCase):
             self.assertIsNotNone(context.exception.metrics["first_text_ms"])
             self.assertTrue(stream.closed)
 
+    def test_stream_failure_retry_requires_explicit_transient_error(self):
+        for code, retryable in (("unsupported_value", False), ("invalid_request_error", False),
+                                ("unspecified", False), ("overloaded_error", True),
+                                ("rate_limit_exceeded", True), ("server_error", True)):
+            error = {"code": code, "message": "unavailable test-secret-never-real"}
+            for message in ({"type": "error", "error": error},
+                            {"type": "response.failed", "response": {"error": error}}):
+                gateway, _ = self.gateway([event(message)])
+                with self.assertRaises(api.GatewayError) as caught:
+                    self.generate(gateway, "responses")
+                self.assertEqual(caught.exception.retryable, retryable, code)
+                self.assertNotIn("test-secret-never-real", caught.exception.detail)
+                self.assertIn("unavailable", caught.exception.detail)
+                self.assertNotIn("502", caught.exception.detail)
+
+    def test_disconnect_after_usage_or_finish_is_not_replayable(self):
+        for protocol, message, reason in (
+            ("chat", {"choices": [{"delta": {}, "finish_reason": "length"}],
+                      "usage": {"completion_tokens": 8192}}, "length"),
+            ("messages", {"type": "message_delta", "delta": {"stop_reason": "max_tokens"},
+                          "usage": {"output_tokens": 8192}}, "max_tokens"),
+            ("chat", {"choices": [{"delta": {}, "finish_reason": "stop"}]}, None),
+            ("chat", {"choices": [], "usage": {"completion_tokens": 42}}, None),
+        ):
+            for failure in (None, httpx.RemoteProtocolError("lost final frame")):
+                gateway, _ = self.gateway([event(message)], exception=failure)
+                if reason:
+                    output = self.generate(gateway, protocol)
+                    self.assertEqual(output["finish_reason"], reason)
+                    self.assertEqual(output["metrics"]["output_tokens"], 8192)
+                else:
+                    with self.assertRaises(api.GatewayError) as caught:
+                        self.generate(gateway, protocol)
+                    self.assertTrue(caught.exception.partial)
+
+    def test_native_refusal_wins_over_normal_stop_and_matching_prefix(self):
+        prefix = event({"type": "response.output_text.delta", "delta": "42"})
+        completed = event({"type": "response.completed", "response": {}})
+        for protocol, events in (
+            ("chat", [event({"choices": [{"delta": {"content": "42"}}]}),
+                      event({"choices": [{"delta": {"refusal": "declined"}, "finish_reason": "stop"}]}),
+                      event("[DONE]")]),
+            ("responses", [prefix, event({"type": "response.refusal.delta", "delta": "declined"}), completed]),
+            ("responses", [prefix, event({"type": "response.completed", "response": {"output": [
+                {"type": "message", "content": [{"type": "refusal", "refusal": "declined"}]}]}})]),
+        ):
+            gateway, _ = self.gateway(events)
+            response = self.generate(gateway, protocol)
+            self.assertEqual(response["finish_reason"], "refusal")
+            self.assertEqual(response["tool_calls"], [])
+
     def test_network_timeout_and_cancellation(self):
         for exc, kind in ((httpx.RemoteProtocolError("key reflected"), "network"), (httpx.ReadTimeout("key reflected"), "timeout")):
             gateway, _ = self.gateway(self.chat_events()[:2], exception=exc)
@@ -291,10 +342,36 @@ class ProtocolTests(unittest.TestCase):
         result = self.generate(gateway, "responses")
         self.assertEqual(result["text"], "42")
         self.assertEqual(result["finish_reason"], "length")
+        self.assertEqual(result["finish_detail"], "max_output_tokens")
+        gateway, _ = self.gateway([
+            event({"type": "response.incomplete", "response": {"incomplete_details": {"reason": "content_filter"},
+                   "usage": {"output_tokens": 2}}}),
+        ])
+        filtered = self.generate(gateway, "responses")
+        self.assertEqual(filtered["finish_reason"], "content_filter")
+        self.assertEqual(filtered["metrics"]["output_tokens"], 2)
         gateway, _ = self.gateway([event({"type": "response.failed", "response": {"error": {"code": "server_error", "message": "key"}}})])
         with self.assertRaises(api.GatewayError) as context:
             self.generate(gateway, "responses")
         self.assertEqual(context.exception.kind, "upstream")
+
+    def test_partial_tool_termination_does_not_need_call_id(self):
+        gateway, _ = self.gateway([
+            event({"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{"}}]}}]}),
+            event({"choices": [{"delta": {}, "finish_reason": "length"}], "usage": {"completion_tokens": 8192}}),
+            event("[DONE]"),
+        ])
+        output = self.generate(gateway)
+        self.assertEqual(output["finish_reason"], "length")
+        self.assertEqual(output["tool_calls"], [])
+        self.assertEqual(output["metrics"]["output_tokens"], 8192)
+        gateway, _ = self.gateway([
+            event({"type": "message_start", "message": {}}),
+            event({"type": "content_block_delta", "delta": {"type":"text_delta", "text":"42"}}),
+            event({"type": "message_delta", "delta": {"stop_reason": "refusal"}}),
+            event({"type": "message_stop"}),
+        ])
+        self.assertEqual(self.generate(gateway, "messages")["finish_reason"], "refusal")
 
     def test_tool_history_accepts_gateway_normalized_calls(self):
         messages = [{"role": "assistant", "content": "Using a tool", "tool_calls": [

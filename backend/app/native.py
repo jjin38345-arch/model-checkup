@@ -6,12 +6,14 @@ import errno
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
+import sqlite3
 import sys
 import tempfile
 import threading
 import webbrowser
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from typing import Any
 
 DEFAULT_PORT = 8789
@@ -79,32 +81,92 @@ def _writable(directory: Path) -> bool:
         return False
 
 
-def _migrate_legacy(target: Path) -> None:
-    """Copy (never move) an old AppData library into an empty portable data folder.
+def _check_library_tables(connection: sqlite3.Connection) -> None:
+    for query in ("SELECT key, value FROM meta", "SELECT id FROM profiles", "SELECT id, document FROM runs"):
+        connection.execute(query + " LIMIT 0")
 
-    Copies into a staging folder first, so a failed copy never leaves a half-migrated
-    library behind (which would also block a later retry).
-    """
-    import shutil
-    legacy = legacy_data_dir()
-    if legacy == target or not (legacy / "bench.sqlite3").is_file() or (target / "bench.sqlite3").exists():
-        return
-    staging = Path(tempfile.mkdtemp(prefix=".migrating-", dir=target))
+
+def _existing_library_has_data(database: Path, label: str) -> bool | None:
+    """不存在返回 None，只有表结构有效、无用户记录的库才返回 False。"""
     try:
-        for item in legacy.iterdir():
-            if item.name == LOCK_NAME:
-                continue
-            if item.is_dir():
-                shutil.copytree(item, staging / item.name, copy_function=shutil.copy)
-            else:
-                shutil.copy(item, staging / item.name)
-        for item in staging.iterdir():
-            os.replace(item, target / item.name)
-        print(f"已将旧数据从 {legacy} 复制到 {target}（原目录保留，确认无误后可自行删除）。", flush=True)
-    except OSError as exc:
-        print(f"[警告] 复制旧数据失败：{exc}；本次使用空数据目录，旧数据仍在 {legacy}。", flush=True)
+        size = database.stat().st_size
+    except FileNotFoundError:
+        return None
+    if not size:
+        raise NativeError(f"{label}数据库是空文件：{database}。已停止启动，不会创建空库。")
+    try:
+        # 只读事务内检查同一份快照，不能用会忽略未合并 WAL 的 immutable。
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
+            connection.execute("BEGIN")
+            _check_library_tables(connection)
+            tables = ["meta", "profiles", "runs"]
+            # 旧版没有计划表；新版的报告索引可重建，不能作为用户数据的依据。
+            if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schedules'").fetchone():
+                tables.append("schedules")
+            return any(connection.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() for table in tables)
+    except sqlite3.Error as exc:
+        raise NativeError(f"{label}数据库缺少必要表或无法读取：{database}。已停止启动，不会创建空库。") from exc
+
+
+def _validate_migration(database: Path) -> None:
+    # 只打开副本，连同复制过来的 WAL 做恢复和检查；mode=rw 禁止误建空文件。
+    connection = sqlite3.connect(database.as_uri() + "?mode=rw", uri=True)
+    try:
+        connection.execute("PRAGMA temp_store=MEMORY")
+        if connection.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+            raise NativeError("旧数据库未通过完整性检查")
+        _check_library_tables(connection)
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        connection.close()
+
+
+def _migrate_legacy(target: Path) -> None:
+    """在同一文件系统上暂存完整目录，校验通过后只切换一次；失败时禁止初始化新库。"""
+    existing = target / "bench.sqlite3"
+    has_data = _existing_library_has_data(existing, "便携")
+    if has_data:
+        return  # 已在使用便携库，旧库即使损坏或不可用也不影响启动。
+    legacy = legacy_data_dir()
+    if legacy == target:
+        return
+    source = legacy / "bench.sqlite3"
+    if has_data is False:
+        if _existing_library_has_data(source, "旧"):
+            raise NativeError(
+                f"便携数据库只有空表：{existing}\n旧数据库仍有用户数据：{source}\n"
+                "已停止启动，不会创建空库或覆盖任一数据库。请先备份两个目录，再确认要使用的数据目录。"
+            )
+        return
+
+    def ignore_transient(directory, names):
+        ignored = {LOCK_NAME, "bench.sqlite3-shm"} if Path(directory) == legacy else set()
+        for name in set(names) - ignored:
+            item = Path(directory) / name
+            if item.is_symlink() or (os.name == "nt" and item.is_junction()):
+                raise NativeError("旧数据目录含链接，无法安全自动迁移")
+        return ignored
+
+    try:
+        try:
+            source.stat()
+        except FileNotFoundError:
+            return
+        if legacy in target.parents or target in legacy.parents:
+            raise NativeError("新旧数据目录不能互相包含")
+        with DataDirectoryLock(legacy):
+            if target.exists() and any(target.iterdir()):
+                raise NativeError("目标目录已有文件，请先备份并移至空目录后重试")
+            with tempfile.TemporaryDirectory(prefix=".migrating-", dir=target.parent) as temp:
+                staged = Path(temp) / "data"
+                shutil.copytree(legacy, staged, copy_function=shutil.copy, ignore=ignore_transient)
+                _validate_migration(staged / "bench.sqlite3")
+                # Windows 不能用目录替换已存在的目录；rmdir 只会移除仍为空的写入探测目录。
+                if target.exists():
+                    target.rmdir()
+                os.replace(staged, target)
+    except (OSError, sqlite3.Error, NativeError) as exc:
+        raise NativeError(f"迁移失败，已停止启动，不会创建空库。旧数据保留在 {legacy}。\n请关闭旧程序并检查目录权限、剩余空间和数据库后重试。\n{exc}") from exc
+    print(f"已将旧数据从 {legacy} 复制到 {target}（原目录保留，确认无误后可自行删除）。", flush=True)
 
 
 def default_data_dir() -> Path:
@@ -119,6 +181,8 @@ def default_data_dir() -> Path:
     if _writable(portable):
         _migrate_legacy(portable)
         return portable
+    if (portable / "bench.sqlite3").exists():
+        raise NativeError(f"已有数据库的便携目录不可写，请检查权限后重试；不会切换到空库：{portable}")
     fallback = legacy_data_dir()
     print(f"[提示] 程序目录不可写，数据改存到 {fallback}。把程序解压到普通文件夹（如 D:\\Tools）即可与程序放在一起。", flush=True)
     return fallback
@@ -568,7 +632,15 @@ def main(argv: list[str] | None = None) -> int:
         if WINDOWED and early is not None and early.getvalue().strip():
             _message_box(early.getvalue().strip(), error=True)
         raise
-    data_dir = (args.data_dir or default_data_dir()).expanduser().resolve()
+    try:
+        data_dir = (args.data_dir or default_data_dir()).expanduser().resolve()
+    except (OSError, NativeError) as exc:
+        message = f"模型检测无法打开数据目录：\n{exc}"
+        if WINDOWED:
+            _message_box(message, error=True)
+        else:
+            print(message, file=sys.stderr, flush=True)
+        return 1
     log_path = None
     # 无控制台运行已在 create_app 前完成 stderr 重定向，诊断日志会复用同一轮换文件。
     if WINDOWED:

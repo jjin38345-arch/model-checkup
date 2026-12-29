@@ -2,6 +2,7 @@
 import hashlib
 import os
 import tomllib
+import tempfile
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -29,18 +30,28 @@ for directory, suffixes in (
 
 FORBIDDEN = {"backups", ".tmp", ".venv", ".data", "node_modules", "dist", "release", ".env", "bench.sqlite3", "native.json", "native.lock"}
 RELEASE.mkdir(exist_ok=True)
-archive = RELEASE / ".modelcheckup-source.tmp"
-with ZipFile(archive, "w", ZIP_DEFLATED, compresslevel=9) as output:
-    for path in sorted(set(paths)):
-        relative = path.relative_to(ROOT)
-        assert not (set(relative.parts) & FORBIDDEN) and relative.parts[0] != "data", relative
-        output.write(path, relative.as_posix())
-with ZipFile(archive) as package:
-    assert package.testzip() is None
-    names = set(package.namelist())
-    assert {"frontend/src/components/SettingsView.vue", "backend/app/native.py", "backend/app/backup.py", "backend/app/diagnostics.py",
-            "scripts/sign_windows.py", "scripts/version_check.py", "native.spec", "scripts/build_windows.cmd",
-            "backend/app/dubias_store.py", "backend/vendor/dubias/data/shared_detector.bin"} <= names
-os.replace(archive, DESTINATION)
+work = ROOT / ".tmp" / "packaging"
+work.mkdir(parents=True, exist_ok=True)
+if not work.resolve().is_relative_to(ROOT / ".tmp"):
+    raise SystemExit("源码归档目录超出项目临时目录")
+with tempfile.TemporaryDirectory(prefix="src-", dir=work) as tmp:
+    archive = Path(tmp) / DESTINATION.name
+    with ZipFile(archive, "w", ZIP_DEFLATED, compresslevel=9) as output:
+        for path in sorted(set(paths)):
+            relative = path.relative_to(ROOT)
+            assert not (set(relative.parts) & FORBIDDEN) and relative.parts[0] != "data", relative
+            output.write(path, relative.as_posix())
+    with ZipFile(archive) as package:
+        assert package.testzip() is None
+        names = set(package.namelist())
+        assert {"frontend/src/components/SettingsView.vue", "backend/app/native.py", "backend/app/backup.py", "backend/app/diagnostics.py",
+                "scripts/sign_windows.py", "scripts/version_check.py", "native.spec", "scripts/build_windows.cmd",
+                "backend/app/dubias_store.py", "backend/vendor/dubias/data/shared_detector.bin",
+                "backend/app/run_index.py", "backend/app/launch_guard.py", "backend/app/execution.py",
+                "backend/app/outcomes.py", "backend/app/presets.py", "backend/app/runs_api.py",
+                "frontend/src/styles/base.css", "frontend/src/components/ui/PulseDial.vue",
+                "docs/images/overview.png", "docs/images/start.png", "docs/images/report.png",
+                "docs/images/truncated.png", "docs/images/animation.png", "docs/images/themes.png"} <= names
+    os.replace(archive, DESTINATION)
 with DESTINATION.open("rb") as handle:
     print(DESTINATION, len(names), "files", DESTINATION.stat().st_size, "bytes", hashlib.file_digest(handle, "sha256").hexdigest())

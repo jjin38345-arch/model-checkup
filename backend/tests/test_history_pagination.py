@@ -53,7 +53,8 @@ def test_history_pagination_filter_ids_size_and_interrupt(tmp_path):
         assert page["live_total"] == 41
         assert page["limit"] == 25 and page["offset"] == 0 and len(page["items"]) == 25
         assert page["items"][0]["id"] == f"{205:024x}"
-        assert all(set(row) == {"id", "status", "created_at", "models", "total", "completed", "profile_name", "profile_exists", "protocol"} for row in page["items"])
+        assert all(set(row) == {"id", "status", "created_at", "models", "total", "completed", "profile_name", "profile_exists", "protocol", "result_counts"} for row in page["items"])
+        assert page["items"][0]["result_counts"] == {"passed": 1}
         assert b"\xe5\x9b\x9e\xe7\xad\x94" not in response.content and b"case_snapshot" not in response.content
 
         last = client.get("/api/runs?limit=25&offset=200").json()

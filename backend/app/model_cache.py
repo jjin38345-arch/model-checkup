@@ -58,7 +58,7 @@ class ModelCache:
             self.storage.set_meta(META_KEY, data)
 
     async def fetch(self, profile_id: str, call: Callable[[], Awaitable[list[dict]]]):
-        """Run one upstream fetch per profile; concurrent callers share the same task."""
+        """Concurrent callers share a task only for the same connection version."""
         task = self._inflight.get(profile_id)
         if task is None:
             task = asyncio.ensure_future(call())

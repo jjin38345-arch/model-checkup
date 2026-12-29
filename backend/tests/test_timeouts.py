@@ -45,8 +45,7 @@ def test_long_timeout_is_not_retried():
             calls.append(kwargs.get("timeout"))
             raise api.GatewayError("timeout", retryable=True)
 
-    runner = Runner.__new__(Runner)
-    runner.gateway = Slow()
+    runner = Runner(None, None, Slow(), None)
     with pytest.raises(api.GatewayError):
         asyncio.run(runner._request([], "test", timeout=3600))
     assert calls == [3600]

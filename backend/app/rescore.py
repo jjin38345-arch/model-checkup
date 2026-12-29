@@ -5,9 +5,10 @@ import copy
 
 from .scoring import SCORING_VERSION, score_case
 from .storage import utcnow
+from .outcomes import is_blocked, is_truncated
 
 RESCORABLE_SCORERS = {"json", "json_set", "number", "text_exact", "final_number"}
-SKIP_STATUSES = {"error", "cancelled", "unsupported"}
+SKIP_STATUSES = {"error", "truncated", "cancelled", "unsupported"}
 
 
 def _assessment(item):
@@ -19,8 +20,10 @@ def _assessment(item):
         return None, "人工、指纹、测速、裁判、作品或专用检测不重判"
     if item.get("module") in {"fingerprint", "speed"}:
         return None, "指纹与测速只保留原观测结果"
+    if is_blocked(item) or is_truncated(item):
+        return None, "上游拦截、拒答或截断，不能离线重判"
     if item.get("status") in SKIP_STATUSES:
-        return None, "请求错误、取消或不支持的项目保持原状态"
+        return None, "请求错误、输出截断、取消或不支持的项目保持原状态"
     if item.get("score_source") == "human":
         return None, "人工评分保持原结果"
     reason = str(item.get("reason") or "")

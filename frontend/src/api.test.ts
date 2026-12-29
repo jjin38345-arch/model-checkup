@@ -90,14 +90,35 @@ describe('同源 API 与内存 CSRF', () => {
     expect(JSON.parse(options?.body as string)).toEqual(patch)
     expect(setItem).not.toHaveBeenCalled()
   })
+  it('确认头不进入运行配置，提交号由同一次预览复用', async () => {
+    fetchMock.mockResolvedValueOnce(response({ id: 'abc' })).mockResolvedValueOnce(response({ id: 'abc' }))
+    const config = { profile_id: 'p', models: ['m'], case_ids: ['svg.pelican'], repeats: 1,
+      max_output_tokens: 2048, concurrency: 1, context_size: 4096 as const, case_output_limits: { 'svg.pelican': 32768 } }
+    await api.createRun(config, 'snapshot', 'request-id')
+    await api.retry('abc', 'retry-snapshot', 'retry-id')
+    expect(fetchMock.mock.calls[0][1]?.headers).toMatchObject({ 'X-Preview-Revision': 'snapshot', 'X-Request-Id': 'request-id' })
+    expect(JSON.parse(fetchMock.mock.calls[0][1]?.body as string)).toEqual(config)
+    expect(fetchMock.mock.calls[1][1]?.headers).toMatchObject({ 'X-Preview-Revision': 'retry-snapshot', 'X-Request-Id': 'retry-id' })
+  })
+  it('详情按需请求，摘要和选择复用相同的筛选条件', async () => {
+    fetchMock.mockResolvedValueOnce(response({})).mockResolvedValueOnce(response({})).mockResolvedValueOnce(response({})).mockResolvedValueOnce(response({}))
+    const filters = { case_id: 'svg.pelican', outcome: 'truncated' }
+    await api.runs(filters); await api.runIds(filters)
+    await api.runSummary('run', 8); await api.result('run', 'r/1')
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/runs?limit=25&offset=0&case_id=svg.pelican&outcome=truncated',
+      '/api/runs/ids?case_id=svg.pelican&outcome=truncated',
+      '/api/runs/run?view=summary&since=8', '/api/runs/run/results/r%2F1',
+    ])
+  })
   it('离线重判使用预览修订号，不会混入整份重测接口', async () => {
     const preview = { revision: 7, scoring_version: 'rules-v2', eligible: 2, skipped: 1, changed: 1, items: [] }
-    const applied = { run: { id: 'run-1' }, summary: { eligible: 2, skipped: 1, changed: 1 } }
+    const applied = { summary: { eligible: 2, skipped: 1, changed: 1 } }
     fetchMock.mockResolvedValueOnce(response(preview)).mockResolvedValueOnce(response(applied))
     await expect(api.rescorePreview('run-1')).resolves.toEqual(preview)
     await expect(api.rescore('run-1', 7)).resolves.toEqual(applied)
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/runs/run-1/rescore-preview')
-    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/runs/run-1/rescore')
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/runs/run-1/rescore?view=receipt')
     expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('POST')
     expect(fetchMock.mock.calls[1]?.[1]?.body).toBe(JSON.stringify({ revision: 7 }))
   })
@@ -129,6 +150,23 @@ describe('同源 API 与内存 CSRF', () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 200 })).mockResolvedValueOnce(new Response(null, { status: 204 }))
     await expect(api.cancel('run')).resolves.toBeNull()
     await expect(api.review('run', 'result', { score: 0, note: '未满足要求' })).resolves.toBeNull()
+  })
+  it('迟到的旧会话 401 不会清除已经重新解锁的新会话', async () => {
+    const dispatchEvent = vi.fn()
+    vi.stubGlobal('window', { dispatchEvent })
+    fetchMock.mockResolvedValueOnce(response({ csrf: 'old' }))
+    await api.authenticate('first', false)
+    let complete!: (r: Response) => void
+    fetchMock.mockReturnValueOnce(new Promise<Response>(resolve => { complete = resolve }))
+    const old = api.profiles()
+    fetchMock.mockResolvedValueOnce(response({ csrf: 'fresh' }))
+    await api.authenticate('second', false)
+    complete(response({ detail: '旧会话' }, 401))
+    await expect(old).rejects.toThrow('旧会话')
+    expect(dispatchEvent).not.toHaveBeenCalled()
+    fetchMock.mockResolvedValueOnce(response({ models: [] }))
+    await api.refreshModels('p', 'version')
+    expect(fetchMock.mock.calls.at(-1)?.[1]?.headers).toMatchObject({ 'X-CSRF-Token': 'fresh', 'X-Connection-Version': 'version' })
   })
   it('401 会清理页面会话，错误口令不会触发重复锁定', async () => {
     const dispatchEvent = vi.fn()

@@ -2,7 +2,7 @@ export type Protocol = 'chat' | 'responses' | 'messages'
 export interface AppStatus { configured: boolean; unlocked: boolean; version: string }
 export interface ProbeSummary { ok: boolean; model: string; at: string; error_kind?: string | null; total_ms?: number | null }
 export interface ModelCache { models: string[]; fetched_at: string }
-export interface Profile { id: string; name: string; masked: string; protocol: Protocol; base_url: string; last_probe?: ProbeSummary | null; model_cache?: ModelCache | null }
+export interface Profile { id: string; name: string; masked: string; protocol: Protocol; base_url: string; connection_version?: string | null; last_probe?: ProbeSummary | null; model_cache?: ModelCache | null }
 export interface ProbeResult {
   ok: boolean; model: string; protocol: Protocol; prompt: string; at: string; text?: string; truncated?: boolean; finish_reason?: string | null
   error?: string; detail?: string | null; error_kind?: string; diagnostic?: { rejected_value?: string; supported_values?: string[] } | null
@@ -25,24 +25,35 @@ export interface Catalog { version: string; modules: TestModule[]; cases: TestCa
 export interface RunConfig {
   profile_id: string; models: string[]; case_ids: string[]; repeats: number
   max_output_tokens: number; concurrency: number; context_size: 4096 | 8192
+  case_output_limits?: Record<string, number>
+  source_run_id?: string
+  source_result_id?: string
   judge?: { profile_id: string; model: string }
   watermark?: { mode: 'random' | 'custom'; value: string }
   watermark_code?: string | null
   reasoning_effort?: Record<string, string> | null
 }
 export interface EffortLevels { levels: string[]; labels: Record<string, string>; messages: string[]; models: Record<string, string[]> }
-export interface Preview { requests: number; worst_requests?: number; max_output_tokens: number; estimated_input_tokens: number; warnings: string[] }
+export interface TestPreset { id: string; name: string; config: RunConfig; updated_at: string }
+export interface RetestDraft { runId: string; resultId: string; config: RunConfig; outputLimit?: number }
+export interface Preview {
+  profile?: Profile | null; judge_profile?: Profile | null
+  requests: number; worst_requests?: number; max_output_tokens: number; estimated_input_tokens: number | null; warnings: string[]
+  revision?: string; case_limits?: Record<string, number>; worst_output_tokens?: number | null
+}
 export type RunStatus = 'queued' | 'running' | 'completed' | 'cancelled' | 'interrupted' | 'failed'
 export interface RunSummary {
+  retry_progress?: { completed: number; total: number }
   id: string; status: RunStatus; created_at: string; models: string[]; total: number; completed: number
   profile_name?: string | null; profile_exists?: boolean; protocol?: Protocol | null
   rerun_of?: string | { id: string } | null
+  result_counts?: Record<string, number>
 }
 export interface RunPage {
   items: RunSummary[]; total: number; overall_total: number; live_total: number; limit: number; offset: number
 }
-export interface RunQuery { limit?: number; offset?: number; status?: string; query?: string }
-export type ResultStatus = 'passed' | 'failed' | 'error' | 'unsupported' | 'review' | 'cancelled' | 'observed'
+export interface RunQuery { limit?: number; offset?: number; status?: string; query?: string; case_id?: string; outcome?: string }
+export type ResultStatus = 'passed' | 'failed' | 'error' | 'unsupported' | 'review' | 'cancelled' | 'observed' | 'truncated'
 export type FingerprintEngineId = 'dubias' | 'modeltrace' | 'both'
 export interface TokenizerClassScore { id: string; series: string; lab: string; exact: number; related: number; matched: number; compared: number; note?: string | null }
 export interface TokenizerReport {
@@ -74,7 +85,10 @@ export interface RescoreAudit {
 export interface TestResult {
   id: string; model: string; case_id: string; title: string; module: string
   status: ResultStatus; score: number | null; max_score: 100; answer: string; reason: string
-  metrics: { first_event_ms?: number | null; first_text_ms?: number | null; total_ms?: number | null; input_tokens?: number | null; output_tokens?: number | null; tokens_per_second?: number | null }
+  display_status?: ResultStatus; output_limit?: number; case_hash?: string; detail_loaded?: boolean
+  finish_reason?: string | null; finish_detail?: string | null
+  protocol?: Protocol | null; reasoning_effort?: string | null
+  metrics: { reasoning_tokens?: number | null; first_event_ms?: number | null; first_text_ms?: number | null; total_ms?: number | null; input_tokens?: number | null; output_tokens?: number | null; tokens_per_second?: number | null }
   attempts?: unknown[]; artifact_url?: string; fingerprint?: FingerprintResult | null; judge?: JudgeResult | null; reviews?: unknown[]; repeat?: number; previous_errors?: string[]
   scoring_version?: string; score_source?: string; last_rescore?: RescoreAudit; rescore_history?: RescoreAudit[]
   watermark_code?: string | null
@@ -83,8 +97,9 @@ export interface TestResult {
 }
 export interface RunDetail extends RunSummary {
   config: RunConfig; fingerprint_version: string; results: TestResult[]
+  revision?: number; delta?: boolean; source_result_id?: string; phase?: string; started_at?: string; finished_at?: string
   pack_version?: string; scoring_version?: string; protocol?: Protocol
-  retry_history?: { at: string; items: number; endpoint: string; protocol: Protocol }[]
+  retry_history?: { at: string; items: number; endpoint?: string; protocol: Protocol }[]
   fingerprint_engine?: FingerprintEngineId
   fingerprint_summary?: FingerprintRoundSummary[]
   rescored_at?: string; rescore_history?: RescoreSummary[]
@@ -105,7 +120,7 @@ export interface RerunPreview {
   revision: string
 }
 export type ScheduleKind = 'run' | 'probe'
-export type ScheduleStatus = 'passed' | 'completed' | 'failed' | 'skipped_locked' | 'skipped_offline' | 'skipped_busy' | 'cancelled'
+export type ScheduleStatus = 'passed' | 'completed' | 'failed' | 'skipped_locked' | 'skipped_offline' | 'skipped_busy' | 'cancelled' | 'needs_confirmation'
 export interface ScheduleResult {
   id?: string
   at: string
@@ -115,6 +130,8 @@ export interface ScheduleResult {
   total_ms?: number | null
   run_id?: string | null
   result_counts?: Record<string, number>
+  display_result_counts?: Record<string, number>
+  legacy_counts?: boolean
 }
 export interface Schedule {
   id: string
@@ -127,6 +144,8 @@ export interface Schedule {
   last_run_at: string | null
   last_status: ScheduleStatus | null
   source_run_id?: string | null
+  needs_confirmation?: boolean; confirmation_reason?: string
+  confirmed_worst_requests?: number; confirmed_output_tokens?: number | null
   profile_id?: string | null
   model?: string | null
   config?: RunConfig | null
@@ -141,6 +160,9 @@ export interface ScheduleConfirmation {
   accepted: boolean
 }
 export interface SchedulePreview {
+  profile?: Profile | null; judge_profile?: Profile | null
+  case_limits?: Record<string, number | null>
+  worst_output_tokens?: number | null
   kind: ScheduleKind
   interval_minutes: number
   config: RunConfig | { kind: 'probe'; profile_id: string; model: string }
@@ -155,6 +177,7 @@ export interface SchedulePreview {
   fingerprint_version?: string | null
 }
 export interface ScheduleCreate {
+  request_id?: string
   name: string
   kind: ScheduleKind
   interval_minutes: number

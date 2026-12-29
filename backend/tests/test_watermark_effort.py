@@ -6,6 +6,7 @@ from app import gateway as api
 from app import scoring
 from app.config import Settings
 from app.main import create_app
+from run_client import retry_run, start_run
 from app.question_packs import EXAMPLE
 from app.runner import RunConfig
 from mock_server import MockGateway
@@ -27,7 +28,7 @@ def test_pelican_watermark_code_is_visible_in_prompt_and_result(tmp_path):
     with _client(tmp_path) as client:
         headers, pid = _start(client)
         body = {"profile_id": pid, "models": ["mock-precise"], "case_ids": ["svg.pelican"], "watermark": {"mode": "custom", "value": "TEST42"}}
-        rid = client.post("/api/runs", headers=headers, json=body).json()["id"]
+        rid = start_run(client, headers, body).json()["id"]
         client.get(f"/api/runs/{rid}/events")
         run = client.get(f"/api/runs/{rid}").json()
         assert run["config"]["watermark_code"] == "TEST42"
@@ -45,7 +46,7 @@ def test_random_watermark_is_six_chars_and_differs(tmp_path):
         codes = []
         for _ in range(2):
             body = {"profile_id": pid, "models": ["mock-precise"], "case_ids": ["svg.pelican"]}
-            rid = client.post("/api/runs", headers=headers, json=body).json()["id"]
+            rid = start_run(client, headers, body).json()["id"]
             client.get(f"/api/runs/{rid}/events")
             codes.append(client.get(f"/api/runs/{rid}").json()["config"]["watermark_code"])
         assert all(len(c) == 6 for c in codes) and codes[0] != codes[1]
@@ -166,7 +167,7 @@ def _finish(client, rid):
 
 def _run(client, headers, pid, case_ids, **options):
     body = {"profile_id": pid, "models": ["mock-precise"], "case_ids": case_ids, **options}
-    resp = client.post("/api/runs", headers=headers, json=body)
+    resp = start_run(client, headers, body)
     assert resp.status_code == 200, resp.text
     return _finish(client, resp.json()["id"])
 
@@ -188,14 +189,14 @@ def test_protocol_conflict_never_consumes_retry(tmp_path, level):
         assert run["results"][0]["status"] == "error"
         gateway.fail.clear()
         _protocol(client, headers, pid, "messages")
-        for url in ("/api/runs/preview", "/api/runs", f"/api/runs/{rid}/retry"):
+        for url in ("/api/runs/preview", f"/api/runs/{rid}/retry-preview"):
             resp = client.post(url, headers=headers, json=run["config"])
             assert resp.status_code == 400 and "Messages" in resp.json()["detail"]
             assert level in resp.json()["detail"]
         assert client.app.state.storage.run(rid) == original
         assert gateway.calls == [("mock-precise", level)]
         _protocol(client, headers, pid, "chat")
-        assert client.post(f"/api/runs/{rid}/retry", headers=headers).status_code == 202
+        assert retry_run(client, headers, rid).status_code == 202
         result = _finish(client, rid)["results"][0]
         assert result["status"] not in {"error", "unsupported"} and result["previous_errors"]
         assert gateway.calls == [("mock-precise", level)] * 2
@@ -213,7 +214,12 @@ def test_only_pending_model_effort_matters_and_watermark_is_reused(tmp_path):
         gateway.fail.clear()
         _protocol(client, headers, pid, "messages")
         rid = run["id"]
-        resp = client.post(f"/api/runs/{rid}/retry", headers=headers)
+        before = client.app.state.storage.run(rid)
+        blocked = retry_run(client, headers, rid)
+        assert blocked.status_code == 400 and "原连接" in blocked.json()["detail"]
+        assert not gateway.calls and client.app.state.storage.run(rid) == before
+        _protocol(client, headers, pid, "chat")
+        resp = retry_run(client, headers, rid)
         assert resp.status_code == 202 and resp.json()["retrying"] == 2
         updated = _finish(client, rid)
         assert gateway.calls == [("mock-precise", "high")] * 2
@@ -254,7 +260,7 @@ def test_retry_ignores_removed_completed_pack_and_preserves_legacy_pelican(tmp_p
         storage.save_run(legacy)
         assert client.delete(f"/api/packs/{imported['hash']}", headers=headers).status_code == 204
         gateway.calls.clear()
-        resp = client.post(f"/api/runs/{rid}/retry", headers=headers)
+        resp = retry_run(client, headers, rid)
         assert resp.status_code == 202 and resp.json()["retrying"] == 1
         updated = _finish(client, rid)
         assert gateway.calls == [("mock-precise", None)]
@@ -274,7 +280,7 @@ def test_legacy_retry_generates_a_code_only_for_pending_watermarked_case(tmp_pat
         old["config"].pop("watermark")
         old.update(results=[], status="interrupted", completed=0)
         storage.save_run(old)
-        assert client.post(f"/api/runs/{rid}/retry", headers=headers).status_code == 202
+        assert retry_run(client, headers, rid).status_code == 202
         updated = _finish(client, rid)
         code = updated["config"]["watermark_code"]
         assert len(code) == 6 and {r["watermark_code"] for r in updated["results"]} == {code}
@@ -290,7 +296,7 @@ def test_removed_pending_pack_stops_before_replacing_failures(tmp_path):
         run = _run(client, headers, pid, ["ability.candy", custom])
         assert client.delete(f"/api/packs/{imported['hash']}", headers=headers).status_code == 204
         gateway.calls.clear()
-        reply = client.post(f"/api/runs/{run['id']}/retry", headers=headers)
+        reply = retry_run(client, headers, run['id'])
         assert reply.status_code == 400 and "题包" in reply.json()["detail"]
         assert not gateway.calls and _finish(client, run["id"]) == run
 
@@ -337,7 +343,7 @@ def test_request_estimate_without_profile_remains_available_but_start_requires_o
         headers, _ = _start(client)
         body = {"profile_id": "missing", "models": ["test"], "case_ids": ["ability.candy"]}
         assert client.post("/api/runs/preview", headers=headers, json=body).json()["requests"] == 1
-        assert client.post("/api/runs", headers=headers, json=body).status_code == 400
+        assert start_run(client, headers, body).status_code == 400
         assert client.get("/api/runs").json() == []
 
 
@@ -356,7 +362,7 @@ def test_retry_uses_only_needed_legacy_watermark_settings(tmp_path, legacy_water
         old.update(status="interrupted", completed=len(old["results"]))
         storage.save_run(old)
         gateway.calls.clear()
-        response = client.post(f"/api/runs/{run["id"]}/retry", headers=headers)
+        response = retry_run(client, headers, run["id"])
         assert response.status_code == 202 and response.json()["retrying"] == 1
         updated = _finish(client, run["id"])
         assert updated["config"] == old["config"]
@@ -377,7 +383,7 @@ def test_retry_missing_legacy_custom_code_keeps_original_and_explains_recovery(t
         old.update(status="interrupted", results=[], completed=0)
         storage.save_run(old)
         gateway.calls.clear()
-        response = client.post(f"/api/runs/{run["id"]}/retry", headers=headers)
+        response = retry_run(client, headers, run["id"])
         assert response.status_code == 400
         assert "旧记录" in response.json()["detail"] and "新建测试" in response.json()["detail"]
         assert not gateway.calls and storage.run(run["id"]) == old

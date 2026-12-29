@@ -76,8 +76,22 @@ describe('界面动效偏好与开关', () => {
     expect(emitted).toEqual(['on', 'off', 'system'])
   })
 
+  it('主按钮悬停只过渡底色，不在过渡首帧移除渐变', () => {
+    const css = readFileSync(new URL('./styles/base.css', import.meta.url), 'utf8')
+    const normal = css.split('.button.primary {')[1].split('}')[0]
+    const hover = css.split('.button.primary:hover:not(:disabled) {')[1].split('}')[0]
+    expect(normal).toContain('background-color: var(--primary)')
+    expect(normal).toContain('background-image: linear-gradient(')
+    expect(hover).toContain('background-color: var(--primary-hover)')
+    expect(hover).not.toMatch(/background(?:-image)?\s*:/)
+  })
+
   it('CSS 动效开关规则：on 档排除系统 reduced-motion 限制，off 档显式关闭', () => {
-    const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8')
+    const css = [
+      readFileSync(new URL('./style.css', import.meta.url), 'utf8'),
+      readFileSync(new URL('./styles/base.css', import.meta.url), 'utf8'),
+      readFileSync(new URL('./styles/shell.css', import.meta.url), 'utf8'),
+    ].join('\n')
     expect(css).toContain(':root[data-motion="off"]')
     expect(css).toContain(':root:not([data-motion="on"])')
     expect(css).toContain('@keyframes status-breathe')
@@ -108,5 +122,14 @@ describe('界面动效偏好与开关', () => {
     expect(sv).toContain('type="radio"')
     const dash = readFileSync(new URL('./components/DashboardView.vue', import.meta.url), 'utf8')
     expect(dash).toContain('rotate(-14deg) scale(1.14)')
+    expect(dash).toContain('animation: hero-sheen')
+    expect(dash).not.toContain('TransitionGroup')
+    expect(css).toContain('.nav-tabs::before')
+    expect(css).toContain('animation: none !important')
+    expect(css).toContain('dialog::backdrop')
+    expect(css).not.toContain('nav-tabs::before { transform: none')
+    const dial = readFileSync(new URL('./components/ui/PulseDial.vue', import.meta.url), 'utf8')
+    expect(dial).toContain('animation: heartbeat')
+    expect(dial).toContain('animation: orbit')
   })
 })

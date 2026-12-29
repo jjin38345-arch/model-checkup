@@ -25,12 +25,17 @@ set "PYTHONUTF8=1"
 set "PYTHONNOUSERSITE=1"
 set "PYTHONDONTWRITEBYTECODE=1"
 set "PYTHONPATH=%CD%\backend;%CD%\.venv\Lib\site-packages"
-set "TMP=%CD%\.tmp"
-set "TEMP=%CD%\.tmp"
-set "PIP_CACHE_DIR=%CD%\.tmp\pip-cache"
-set "npm_config_cache=%CD%\.tmp\npm-cache"
-set "XDG_CACHE_HOME=%CD%\.tmp\cache"
-if not exist ".tmp" mkdir ".tmp"
+set "BUILD_TMP=%CD%\.tmp\packaging\job-%RANDOM%-%RANDOM%"
+if exist "%BUILD_TMP%" goto :fail
+mkdir "%BUILD_TMP%" || goto :fail
+set "TMP=%BUILD_TMP%"
+set "TEMP=%BUILD_TMP%"
+set "TMPDIR=%BUILD_TMP%"
+set "PIP_CACHE_DIR=%BUILD_TMP%\pip-cache"
+set "npm_config_cache=%BUILD_TMP%\npm-cache"
+set "XDG_CACHE_HOME=%BUILD_TMP%\cache"
+set "NODE_COMPILE_CACHE=%BUILD_TMP%\node-cache"
+set "PYINSTALLER_CONFIG_DIR=%BUILD_TMP%\pyinstaller"
 
 echo Using Python: %PY%
 "%PY%" -S -B -c "import zstandard" 2>nul
@@ -55,7 +60,7 @@ echo ==^> Testing build support guards
 
 echo.
 echo ==^> Running backend tests
-"%PY%" -S -B -m pytest backend\tests -q -p no:cacheprovider --basetemp "%CD%\.tmp\build-pytest" || goto :fail
+"%PY%" -S -B -m pytest backend\tests -q -p no:cacheprovider --basetemp "%BUILD_TMP%\pytest" || goto :fail
 
 echo.
 echo ==^> Running frontend tests, type checks, and portable build

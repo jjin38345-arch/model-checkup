@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { TestResult } from '../types'
-import { number, percentage, resultOutcome, validRatio } from '../utils'
+import { displayStatus, number, percentage, resultOutcome, validRatio } from '../utils'
 
 const props = withDefaults(defineProps<{ result: TestResult; compact?: boolean }>(), { compact: false })
-const fingerprint = computed(() => ['error', 'unsupported', 'cancelled'].includes(props.result.status) ? null : props.result.fingerprint)
+const fingerprint = computed(() => ['error', 'unsupported', 'cancelled', 'truncated'].includes(displayStatus(props.result)) ? null : props.result.fingerprint)
 const outcome = computed(() => resultOutcome(props.result))
 const tone = computed(() => {
   if (fingerprint.value?.verdict === 'insufficient' || fingerprint.value?.verdict === 'unknown') {
@@ -99,7 +99,7 @@ function recordedCount(value: number | null | undefined): string {
         </li>
       </ol>
       <p v-else class="empty-candidates">未提供候选归因数据。</p>
-      <p class="interpretation-note">引擎权重和分布相似度均不是真伪概率，排序沿用原引擎。</p>
+      <p class="interpretation-note"><strong v-if="fingerprint?.verdict === 'unknown'">引擎已拒判，候选仅作诊断。</strong>引擎权重和分布相似度均不是真伪概率，排序沿用原引擎。</p>
     </section>
 
     <section v-if="!compact" class="diagnostic-section" aria-label="逐样本诊断">
@@ -149,7 +149,7 @@ function recordedCount(value: number | null | undefined): string {
   color: var(--text);
   background: var(--surface);
 }
-.fp-tone-good { --verdict-color: var(--primary-text); --verdict-background: var(--primary-soft); }
+.fp-tone-good { --verdict-color: var(--success); --verdict-background: var(--success-soft); }
 .fp-tone-warning { --verdict-color: var(--warning); --verdict-background: var(--warning-soft); }
 .fp-tone-bad { --verdict-color: var(--danger); --verdict-background: var(--danger-soft); }
 .fingerprint-conclusion { min-width: 0; }

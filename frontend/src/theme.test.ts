@@ -4,6 +4,18 @@ import { describe, expect, it, vi } from 'vitest'
 import { ACCENTS, ACCENT_STORAGE_KEY, DEFAULT_ACCENT, THEME_STORAGE_KEY, applyThemeAttributes, isThemeAccent, normalizeAccent, readAccent, resolveThemeMode, saveAccent, themeColor } from './theme'
 
 describe('首屏主题脚本与运行时定义一致', () => {
+  it('首屏只恢复支持的字号，比例与应用设置保持一致', () => {
+    const script = readFileSync(new URL('../public/boot-theme.js', import.meta.url), 'utf8')
+    const restore = Function('document', 'window', script)
+    for (const size of ['14', '16', '18', '20', '100', 'oops', null]) {
+      const setProperty = vi.fn()
+      const storage = { getItem: key => key === 'model-checkup-font-size' ? size : null }
+      restore({ documentElement: { dataset: {}, style: { setProperty } }, querySelector: () => null },
+        { localStorage: storage, matchMedia: () => ({ matches: false }) })
+      if ([14, 16, 18, 20].includes(Number(size))) expect(setProperty).toHaveBeenCalledWith('--font-scale', String(Number(size) / 14))
+      else expect(setProperty).not.toHaveBeenCalled()
+    }
+  })
   it('boot-theme.js 的浅深两套色值与 THEME_COLORS 完全相同', () => {
     const script = readFileSync(new URL('../public/boot-theme.js', import.meta.url), 'utf8')
     const match = script.match(/var colors = (\{[^;]+\});/)
@@ -25,6 +37,28 @@ describe('首屏主题脚本与运行时定义一致', () => {
 })
 
 describe('主题模式与配色', () => {
+  it('五套配色明暗两档的按钮、提示和状态正文均保有 4.5:1 对比度', () => {
+    const css = readFileSync(new URL('./styles/base.css', import.meta.url), 'utf8')
+    const palettes = css.split('}').filter(rule => rule.includes('--primary:'))
+    expect(palettes).toHaveLength(ACCENTS.length * 2)
+    function luminance(hex: string) {
+      const channels = [1, 3, 5].map(index => parseInt(hex.slice(index, index + 2), 16) / 255)
+      const [r, g, b] = channels.map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4)
+      return .2126 * r + .7152 * g + .0722 * b
+    }
+    for (const rule of palettes) {
+      const tokens = Object.fromEntries([...rule.matchAll(/--([a-z-]+): *(#[a-f0-9]{6})/gi)].map(m => [m[1], m[2]]))
+      const pairs = [
+        ['on-primary', 'primary'], ['on-primary', 'primary-hover'], ['muted', 'surface'], ['muted', 'canvas'],
+        ['muted', 'primary-soft'], ['primary-text', 'selected'], ['warning', 'warning-soft'],
+        ['success', 'success-soft'], ['danger', 'danger-soft'],
+      ]
+      for (const [foreground, background] of pairs) {
+        const a = luminance(tokens[foreground]); const b = luminance(tokens[background])
+        expect((Math.max(a, b) + .05) / (Math.min(a, b) + .05)).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  })
   it('默认使用暖色，并保留原有明暗模式规则', () => {
     expect(DEFAULT_ACCENT).toBe('warm')
     expect(readAccent(null)).toBe('warm')
@@ -83,6 +117,16 @@ describe('主题存储键兼容', () => {
 })
 
 describe('路由切换后的主内容焦点', () => {
+  it('锁定后丢弃报告草稿、来源及历史恢复位置，单题重测传递到表单后即消费', () => {
+    const source = readFileSync(new URL('./App.vue', import.meta.url), 'utf8')
+    const expire = source.slice(source.indexOf('function expire()'), source.indexOf('function onExpired()'))
+    for (const op of ['clearSession()', 'stopService()', 'clearHistoryState()', 'retestDraft.value = null', "scheduleSourceRunId.value = ''", "runId.value = ''"]) {
+      expect(expire).toContain(op)
+    }
+    expect(source).toContain('@retest="retest"')
+    expect(source).toContain('@draft-consumed="retestDraft = null"')
+    expect(source).toContain(':active="page === \'start\'"')
+  })
   it('路由切换时焦点进入主内容并回到页首，不使用会把标题顶到吸顶栏下面的 scrollIntoView', () => {
     const source = readFileSync(new URL('./App.vue', import.meta.url), 'utf8')
     const start = source.indexOf('async function focusRouteMain()')

@@ -36,7 +36,10 @@ class ScoringTests(unittest.TestCase):
 
     def test_truncation_and_unfinished_tools_never_pass(self):
         for reason in ("length", "max_tokens", "max_output_tokens", "content_filter"):
-            self.assertEqual(self.grade("42", 42, "number", finish_reason=reason)["status"], "failed")
+            result = self.grade("42", 42, "number", finish_reason=reason)
+            self.assertEqual(result["status"], "failed" if reason == "content_filter" else "truncated")
+            if reason != "content_filter":
+                self.assertIsNone(result["score"])
         self.assertEqual(self.grade("42", 42, "number", tool_calls=[{"name": "calculate_total"}])["status"], "failed")
 
     def test_safe_svg_is_artifact_but_not_visual_pass(self):

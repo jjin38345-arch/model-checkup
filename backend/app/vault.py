@@ -148,13 +148,14 @@ class Vault:
     def update_profile(self, session, profile_id, name, api_key, protocol, base_url):
         if self.storage.profile(profile_id) is None:
             raise ValueError("密钥配置不存在")
-        if api_key is None:
+        credential_changed = api_key is not None
+        if not credential_changed:
             api_key = self.decrypt_profile(session, profile_id)
         nonce = secrets.token_bytes(12)
         aad = self._profile_aad(profile_id, base_url, protocol)
         ciphertext = AESGCM(session.key).encrypt(nonce, api_key.encode(), aad)
         profile = {"id": profile_id, "name": name, "masked": "••••" + api_key[-4:], "protocol": protocol, "base_url": base_url, "nonce": encode(nonce), "ciphertext": encode(ciphertext)}
-        self.storage.update_profile(profile)
+        self.storage.update_profile(profile, credential_changed=credential_changed)
         return {k: profile[k] for k in ("id", "name", "masked", "protocol", "base_url")}
 
     def decrypt_profile(self, session, profile_id):

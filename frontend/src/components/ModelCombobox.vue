@@ -101,6 +101,7 @@ function pick(item: string) { emit('update:modelValue', item); typed.value = fal
 // 鼠标悬停仅由指针实际移动触发（pointermove），不用 mouseenter：
 // 键盘滚动列表时某一行可能恰好滑到静止的鼠标下方，mouseenter 会抢占键盘选中的位置。
 function onKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
   const count = shown.value.length
   if (event.key === 'Escape') { if (listVisible.value) { event.preventDefault(); hide(true) } return }
   if (event.key === 'Tab' && listVisible.value) { hide(); return }
@@ -108,7 +109,7 @@ function onKeydown(event: KeyboardEvent) {
   if (event.key === 'ArrowUp') { event.preventDefault(); if (!listVisible.value) { show(); return } if (count) { activeIndex.value = activeIndex.value <= 0 ? count - 1 : activeIndex.value - 1; void nextTick(scrollActiveIntoView) } return }
   if (event.key === 'Home' && listVisible.value && count) { event.preventDefault(); activeIndex.value = 0; void nextTick(scrollActiveIntoView); return }
   if (event.key === 'End' && listVisible.value && count) { event.preventDefault(); activeIndex.value = count - 1; void nextTick(scrollActiveIntoView); return }
-  if (event.key === 'Enter' && listVisible.value && activeIndex.value >= 0 && count) { event.preventDefault(); pick(shown.value[activeIndex.value]!) }
+  if (event.key === 'Enter' && listVisible.value && activeIndex.value >= 0 && activeIndex.value < count) { event.preventDefault(); pick(shown.value[activeIndex.value]) }
 }
 // 原生 dialog.showModal() 位于浏览器顶层。普通 fixed 元素无论 z-index 多高都在它下面；
 // 而且对话框外的元素会被判为 inert，无法交互。因此列表在挂载时挂到所属 dialog 内，
@@ -133,9 +134,13 @@ function onScroll(event: Event) { if (listVisible.value && !list.value?.contains
 function onViewportChange() { if (listVisible.value) updateRect() }
 // 弹窗本身尺寸可能异步变化（校验提示、启用提醒），或父级过渡动画结束时移动位置；观察锚点而不是只靠 window.resize。
 function onAnchorActivity(event: Event) { if (event.target === dialogAnchor) onViewportChange() }
-function onDocumentKeydown(event: KeyboardEvent) { if (event.key === 'Escape' && listVisible.value) { event.preventDefault(); hide(true) } }
+function onDocumentKeydown(event: KeyboardEvent) { if (!event.isComposing && event.keyCode !== 229 && event.key === 'Escape' && listVisible.value) { event.preventDefault(); hide(true) } }
 watch(() => props.disabled, value => { if (value) hide() })
-watch(() => props.options.slice(), () => { if (open.value && !shown.value.length) hide() })
+watch(() => props.options.slice(), () => {
+  if (!open.value) return
+  if (!shown.value.length) hide()
+  else syncActive()
+})
 onMounted(() => {
   dialogAnchor = root.value?.closest('dialog') || null
   teleportTarget.value = dialogAnchor || document.body
@@ -178,7 +183,13 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .model-combobox { position: relative; flex: 1; min-width: 0; }
-.model-combobox input { width: 100%; padding-right: 34px; }
-.combo-toggle { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: inline-flex; padding: 4px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.model-combobox input.mono[role="combobox"] { width: 100%; padding-right: 46px; }
+.combo-toggle { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 36px; height: 34px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
+.combo-toggle:not(:disabled):hover, .open .combo-toggle { color: var(--primary-text); background: var(--primary-soft); }
+.combo-toggle svg { transition: transform .18s; }
+.open .combo-toggle svg { transform: rotate(180deg); }
+.model-combobox-list li { min-height: 38px; }
+.model-combobox-list li.active { box-shadow: inset 0 0 0 1px var(--primary); }
+.model-combobox-list .mono { min-width: 0; }
 .combo-toggle:disabled { cursor: not-allowed; }
 </style>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { categoryComparison, errorMessage, maskedCredential, modelOverview, percentage, resultOutcome, safeArtifactUrl, validRatio, validScore } from './utils'
+import { categoryComparison, displayStatus, errorMessage, maskedCredential, modelOverview, percentage, resultOutcome, safeArtifactUrl, validRatio, validScore } from './utils'
 import type { TestResult } from './types'
 const result = (model: string, caseId: string, score: number | null, status: TestResult['status'] = 'passed'): TestResult => ({
   id: `${model}-${caseId}`, model, case_id: caseId, module: 'reasoning', title: caseId,
@@ -49,7 +49,7 @@ describe('不打分项目的明确结论', () => {
   })
   it('外层没有分数，也要显示匹配型号、相似度和有效样本', () => {
     const outcome = resultOutcome(fingerprint('matched'))
-    expect(outcome.title).toBe('参考库匹配：mock-reference')
+    expect(outcome.title).toBe('库内最像：mock-reference')
     expect(outcome.detail).toContain('85.2%')
     expect(outcome.detail).toContain('3/3')
     expect(outcome.detail).toContain('不等于模型身份认证')
@@ -81,7 +81,7 @@ describe('不打分项目的明确结论', () => {
   it('多次指纹结论保留分歧，不平均成身份概率', () => {
     const rows = [fingerprint('matched'), fingerprint('unknown')]
     const category = categoryComparison(rows, ['mock-model'], ['fingerprint'])[0]!
-    expect(category.models[0]!.outcome.title).toContain('参考库匹配')
+    expect(category.models[0]!.outcome.title).toContain('库内最像')
     expect(category.models[0]!.outcome.title).toContain('未匹配')
     expect(category.models[0]!.score).toBeNull()
   })
@@ -98,7 +98,7 @@ describe('不打分项目的明确结论', () => {
     expect(resultOutcome({ ...svg, judge: undefined }).title).toBe('作品已生成，待人工评分')
     expect(resultOutcome({ ...svg, score: 0 }).title).toBe('人工评分 · 0 / 100')
   })
-  it.each(['passed', 'failed', 'error', 'unsupported', 'review', 'cancelled', 'observed'] as const)('%s 状态都有结果文字', status => {
+  it.each(['passed', 'failed', 'error', 'unsupported', 'review', 'cancelled', 'observed', 'truncated'] as const)('%s 状态都有结果文字', status => {
     const outcome = resultOutcome(result('m', 'x', null, status))
     expect(outcome.title.length).toBeGreaterThan(1)
     expect(outcome.title).not.toBe('—')
@@ -107,7 +107,7 @@ describe('不打分项目的明确结论', () => {
   it('客观通过率排除观测、人工、裁判、不支持和请求错误', () => {
     const rows = [result('m', 'a', 100), result('m', 'b', 0, 'failed'), fingerprint('matched'), { ...result('m', 's', 99, 'review'), module: 'svg' }, result('m', 'e', null, 'error'), result('m', 'n', null, 'unsupported')]
     expect(modelOverview(rows)).toMatchObject({ objectiveTotal: 2, objectivePassed: 1, objectiveRate: 50, errorCount: 1, unsupportedCount: 1 })
-    expect(modelOverview([fingerprint('matched')])).toMatchObject({ objectiveRate: null, headline: '参考库匹配：mock-reference' })
+    expect(modelOverview([fingerprint('matched')])).toMatchObject({ objectiveRate: null, headline: '库内最像：mock-reference' })
     expect(modelOverview([])).toMatchObject({ objectiveRate: null, firstTextMs: null, throughput: null, totalMs: null })
   })
   it('性能均值排除失败请求，累计耗时包括已记录失败尝试', () => {
@@ -119,6 +119,47 @@ describe('不打分项目的明确结论', () => {
     expect(percentage(0.00001)).toBe('<0.1%')
     expect(percentage(0)).toBe('0%')
     expect(validRatio('1')).toBe(false)
+  })
+})
+
+describe('输出截断与跨条件比较', () => {
+  const legacy = { ...result('m', 'x', 0, 'failed'), reason: '回答达到输出上限，不能按完整答案判分' }
+  it('只有明确的旧版原判可重新解释，保留原始记录，计分、通过率、性能使用展示口径', () => {
+    const cap = { ...legacy, metrics: { total_ms: 500, tokens_per_second: 80 } }
+    const fresh = result('m', 'new', null, 'truncated')
+    const explicit = { ...legacy, reason: '简要说明', display_status: 'truncated' as const }
+    for (const item of [cap, fresh, explicit]) {
+      expect(displayStatus(item)).toBe('truncated')
+      expect(validScore(item)).toBe(false)
+      expect(categoryComparison([item], ['m'], ['reasoning'])[0]!.models[0]!.score).toBeNull()
+    }
+    expect(resultOutcome(cap).title).toBe('输出截断 · 原判 0 分')
+    expect(resultOutcome(fresh).title).toBe('输出截断')
+    expect(cap).toMatchObject({ status: 'failed', score: 0 })
+    expect(modelOverview([cap, fresh, explicit, result('m', 'pass', 100)])).toMatchObject({
+      objectiveTotal: 1, objectiveRate: 100, truncatedCount: 3, throughput: null, totalMs: 500,
+    })
+  })
+  it('不按 token 数、关键词、拦截、专用探测或异常状态猜测截断', () => {
+    const variants: TestResult[] = [
+      { ...legacy, reason: '答案被截断或拦截，不能用部分内容判定通过', metrics: { output_tokens: 8192 }, output_limit: 8192 },
+      { ...legacy, reason: '输出上限参数无效' }, { ...legacy, finish_reason: 'content_filter' },
+      { ...legacy, case_id: 'compatibility.degrade' }, { ...legacy, module: 'speed' },
+      { ...legacy, module: 'fingerprint' }, { ...legacy, score_source: 'human' },
+      { ...legacy, status: 'error' }, { ...legacy, display_status: 'failed' },
+    ]
+    for (const item of variants) expect(displayStatus(item)).toBe(item.status)
+  })
+  it('同题跨模型仅对等价条件计分，列出缺失和差异', () => {
+    const a = { ...result('a', 'one', 100), output_limit: 8192, case_hash: 'a', score_source: 'rules', scoring_version: 'v3' }
+    const b = { ...a, model: 'b', score: 50 }
+    const [row] = categoryComparison([a, { ...b, output_limit: 32768, case_hash: 'b', score_source: 'human', scoring_version: 'v2' }], ['a', 'b'], ['reasoning'], { a: 'low' })
+    expect(row!.commonCases).toBe(0)
+    expect(row!.models.map(item => item.score)).toEqual([null, null])
+    expect(row!.excluded?.[0]).toContain('题目、上限、推理档位、评分来源、评分版本不同')
+    expect(categoryComparison([a, b], ['a', 'b'], ['reasoning'])[0]!.commonCases).toBe(1)
+    const mismatch = categoryComparison([{ ...a, protocol: 'chat' }, { ...b, protocol: 'responses' }], ['a', 'b'], ['reasoning'])
+    expect(mismatch[0]!.excluded?.[0]).toContain('协议不同')
   })
 })
 

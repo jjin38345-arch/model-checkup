@@ -31,12 +31,14 @@ def test_bundled_dubias_data_built_at_and_provenance_match():
     bundle = json.loads((BUNDLED_DIR / 'bundle.json').read_text('utf-8'))
     provenance = json.loads((BUNDLED_DIR.parent / 'provenance.json').read_text('utf-8'))
     assert provenance['data_built_at'] == bundle['built_at']
+    assert provenance['data_commit'] == '10d6bf291a03424066f7e6fa6854f51d58600371'
+    assert provenance['files']['data/shared_detector.bin']['vendored_sha256'] == bundle['files']['shared_detector.bin']['sha256']
     assert provenance['code_commit'] == '103600fbfaab6fc03487810d52a11ab918a3ee0b'
-    assert len(bundle['models']) == 89 and len({m['family'] for m in bundle['models']}) == 17
+    assert len(bundle['models']) == 90 and len({m['family'] for m in bundle['models']}) == 17
     fams = {m['family'] for m in bundle['models']}
     assert 'mistral' in fams
     ids = {m['id'] for m in bundle['models']}
-    for added in ('claude-opus-5.6', 'claude-sonnet-5.6', 'kimi-k3.2-flash', 'mistral-5-flash', 'mistral-5-nano'):
+    for added in ('claude-opus-5.6', 'claude-sonnet-5.6', 'kimi-k3.2-flash', 'mistral-5-flash', 'mistral-5-nano', 'hy4.1-flash'):
         assert added in ids
 
 @pytest.mark.skipif(not (Path(__file__).resolve().parents[2] / 'README.md').is_file(), reason='README.md is not present in this runtime layout')
@@ -44,7 +46,7 @@ def test_readme_model_table_matches_bundled_dubias_exactly():
     root = Path(__file__).resolve().parents[2]
     readme = (root / 'README.md').read_text('utf-8')
     section = readme[readme.index('## 支持检测的模型'):readme.index('## 截图')]
-    assert '共 17 个家族、89 个模型' in section and '2026-12-22 版' in section
+    assert '共 17 个家族、90 个模型' in section and '2026-12-27 版' in section
     assert '23 个模型' in section and '22 个模型' not in section
     bundle = json.loads((BUNDLED_DIR / 'bundle.json').read_text('utf-8'))
     mentioned = []
@@ -52,17 +54,17 @@ def test_readme_model_table_matches_bundled_dubias_exactly():
         token = f"`{model['id']}`"
         assert token in section, f"README missing {model['id']}"
         mentioned.append(model['id'])
-    # Table counts sum to 89 and each family row count matches
+    # Table counts sum to 90 and each family row count matches
     table_part = section[section.index('| 家族 | 数量 |'):section.index('<details>')]
     rows = [l for l in table_part.splitlines() if l.startswith('| ') and not l.startswith('| 家族') and not l.startswith('|---')]
     assert len(rows) == 17
     counts = [int(l.split('|')[2].strip()) for l in rows]
-    assert sum(counts) == 89
+    assert sum(counts) == 90
     # Every model ID appears exactly once across table + folded list, in its declared family section.
     import re
     table_and_fold = section[section.index('| 家族 | 数量 |'):section.index('- 参考库可以在')]
     tokens = re.findall(r"`([a-zA-Z0-9._-]+)`", table_and_fold)
-    assert sorted(tokens) == sorted(mentioned) and len(tokens) == 89
+    assert sorted(tokens) == sorted(mentioned) and len(tokens) == 90
     from collections import defaultdict
     actual_by_family = defaultdict(set)
     for model in bundle['models']:

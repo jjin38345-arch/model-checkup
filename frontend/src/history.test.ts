@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRenderer, h, nextTick, ssrContextKey } from 'vue'
 import HistoryView from './components/HistoryView.vue'
 import { api } from './api'
+import { clearHistoryState, compareCases } from './useHistory'
 
-vi.mock('./api', () => ({ api: { runs: vi.fn(), runIds: vi.fn(), deleteRuns: vi.fn(), deleteRun: vi.fn(), run: vi.fn() } }))
+vi.mock('./api', () => ({ api: { runs: vi.fn(), runIds: vi.fn(), deleteRuns: vi.fn(), deleteRun: vi.fn(), run: vi.fn(), runSummary: vi.fn() } }))
 HistoryView.render = () => null
 class Host {
   constructor(tag, text = '') { this.tag = tag; this.text = text; this.children = []; this.parent = null; this.props = {} }
@@ -28,6 +29,7 @@ function mount() {
 async function settle() { for (let i = 0; i < 5; i++) { await new Promise(resolve => setTimeout(resolve, 0)); await nextTick() } }
 
 beforeEach(() => {
+  clearHistoryState()
   vi.resetAllMocks()
   vi.stubGlobal('document', { addEventListener: vi.fn(), removeEventListener: vi.fn(), hidden: false })
   vi.stubGlobal('window', globalThis)
@@ -54,12 +56,13 @@ describe('历史分页与跨页选择', () => {
   })
   it('全选筛选结果通过 ID 接口包含未访问页，删除后只保留在途跳过项', async () => {
     const state = mount(); await settle()
-    state.status = 'completed'; state.search = 'mock'
+    state.status = 'completed'; state.search = 'mock'; state.caseId = 'svg.pelican'; state.outcome = 'truncated'
+    await state.load()
     await state.selectAllFiltered(); await settle()
-    expect(api.runIds).toHaveBeenCalledWith({ status: 'completed', query: 'mock', excludeLive: true })
+    expect(api.runIds).toHaveBeenCalledWith({ status: 'completed', query: 'mock', case_id: 'svg.pelican', outcome: 'truncated', excludeLive: true })
     expect(state.selected).toEqual(['a', 'b', 'other-page'])
     expect(state.selectedOutsidePage).toBe(1)
-    state.batchOpen = true
+    state.requestBatch()
     api.deleteRuns.mockResolvedValue({ deleted: ['a', 'other-page'], skipped: ['b'] })
     await state.deleteSelected(); await settle()
     expect(api.deleteRuns).toHaveBeenCalledWith(['a', 'b', 'other-page'])
@@ -72,6 +75,7 @@ describe('历史分页与跨页选择', () => {
     api.runIds.mockResolvedValue({ ids, total: 1200 })
     await state.selectAllFiltered(); await settle()
     expect(state.selected).toHaveLength(1200)
+    state.requestBatch()
     const chunks: string[][] = []
     api.deleteRuns.mockImplementation(async (batch: string[]) => { chunks.push(batch); return { deleted: batch, skipped: [] } })
     await state.deleteSelected(); await settle()
@@ -85,7 +89,7 @@ describe('历史分页与跨页选择', () => {
     const ids = Array.from({ length: 1200 }, (_, i) => `id-${i}`)
     api.runIds.mockResolvedValue({ ids, total: 1200 })
     await state.selectAllFiltered(); await settle()
-    state.batchOpen = true
+    state.requestBatch()
     api.deleteRuns.mockResolvedValueOnce({ deleted: ids.slice(0, 500), skipped: [] }).mockRejectedValueOnce(new Error('模拟网络中断'))
     await state.deleteSelected(); await settle()
     expect(api.deleteRuns).toHaveBeenCalledTimes(2)
@@ -93,6 +97,10 @@ describe('历史分页与跨页选择', () => {
     expect(state.selected[0]).toBe('id-500')
     expect(state.deleteError).toContain('已删除 500 条，但后续批次失败')
     expect(state.batchOpen).toBe(true)
+    expect(state.batchReport.uncertain).toEqual(ids.slice(500, 1000))
+    expect(state.batchReport.pending).toEqual(ids.slice(1000))
+    await state.deleteSelected()
+    expect(api.deleteRuns).toHaveBeenCalledTimes(2)
   })
   it('自动刷新菜单支持方向键、Home/End、选择与 Esc 焦点返回', async () => {
     const state = mount(); await settle()
@@ -127,5 +135,95 @@ describe('历史分页与跨页选择', () => {
     expect(api.runs).toHaveBeenCalledTimes(2)
     expect(state.offset).toBe(25)
     expect(state.runs[0].id).toBe('last')
+  })
+})
+
+describe('筛选与确认的并发边界', () => {
+  it('防抖中旧全选返回不能覆盖新筛选、选择或比较', async () => {
+    const state = mount(); await settle()
+    let finish
+    api.runIds.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const pending = state.selectAllFiltered()
+    state.caseId = 'svg.pelican'; state.outcome = 'truncated'
+    expect(state.selectingAll).toBe(false)
+    await state.load()
+    expect(api.runs).toHaveBeenLastCalledWith({ limit: 25, offset: 0, case_id: 'svg.pelican', outcome: 'truncated', query: '', status: '' })
+    state.toggleRun(state.runs[0])
+    finish({ ids: ['stale'], total: 1 }); await pending
+    expect(state.selected).toEqual(['a'])
+  })
+  it('对话框冻结清单，迟到的选择变化和跨批变动不改变实际提交范围', async () => {
+    const state = mount(); await settle()
+    const ids = Array.from({ length: 1001 }, (_, i) => `report-${i}`)
+    api.runIds.mockResolvedValue({ ids, total: 1001 })
+    await state.selectAllFiltered()
+    await state.deleteSelected()
+    expect(api.deleteRuns).not.toHaveBeenCalled()
+    state.requestBatch()
+    const frozen = state.batch.ids
+    expect(state.batch.outside).toBe(1001)
+    state.selected = ['not-confirmed']
+    api.deleteRuns.mockImplementation(async batch => {
+      state.selected = []
+      return { deleted: batch, skipped: [] }
+    })
+    await state.deleteSelected()
+    expect(frozen).toEqual(ids)
+    expect(api.deleteRuns.mock.calls.flatMap(([chunk]) => chunk)).toEqual(ids)
+  })
+  it('打开报告返回时恢复筛选页码和位置，锁库不回写旧视图', async () => {
+    const state = mount(); await settle()
+    state.search = 'mock'; state.status = 'completed'; state.outcome = 'truncated'
+    state.caseId = 'svg.pelican'; state.offset = 25; await state.load()
+    vi.stubGlobal('scrollY', 435); vi.stubGlobal('scrollTo', vi.fn())
+    state.remember('a')
+    mounted.pop().unmount()
+    const restored = mount(); await settle()
+    expect(restored.offset).toBe(25)
+    expect(api.runs).toHaveBeenLastCalledWith({ limit: 25, offset: 25, status: 'completed', query: 'mock', case_id: 'svg.pelican', outcome: 'truncated' })
+    expect(window.scrollTo).toHaveBeenCalledWith({ top: 435 })
+    restored.remember('a'); clearHistoryState(); restored.remember('b')
+    mounted.pop().unmount()
+    const fresh = mount(); await settle()
+    expect(fresh.search).toBe(''); expect(fresh.offset).toBe(0)
+  })
+  it('锁库停止后续批次，即使已发请求晚返回', async () => {
+    const state = mount(); await settle()
+    const ids = Array.from({ length: 600 }, (_, i) => `id-${i}`)
+    api.runIds.mockResolvedValue({ ids, total: 600 })
+    await state.selectAllFiltered(); state.requestBatch()
+    api.deleteRuns.mockImplementation(async batch => { clearHistoryState(); return { deleted: batch, skipped: [] } })
+    await state.deleteSelected()
+    expect(api.deleteRuns).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('轻量条件对比', () => {
+  const detail = id => ({ ...summary(id), protocol: 'chat', scoring_version: 'rules-v3',
+    config: { case_ids: ['svg.pelican'], repeats: 1, reasoning_effort: { [`model-${id}`]: 'high' } },
+    results: [{ model: `model-${id}`, case_id: 'svg.pelican', case_hash: 'hash-a', title: '鹈鹕', module: 'svg',
+      output_limit: 8192, score: 0, status: 'failed', display_status: 'truncated', reason: '回答达到输出上限，不能按完整答案判分', metrics: {} }],
+  })
+  it('对比仅读摘要；不同快照、上限、档位、评分来源及协议并排说明，不混排', async () => {
+    const state = mount(); await settle()
+    const a = detail('a'), b = detail('b')
+    Object.assign(b.results[0], { status: 'review', display_status: 'review', score_source: 'human', score: 95, case_hash: 'hash-b', output_limit: 32768 })
+    b.config.reasoning_effort = {}; b.protocol = 'responses'
+    api.runSummary.mockResolvedValueOnce(a).mockResolvedValueOnce(b)
+    state.toggleAll(); await state.compare()
+    expect(api.runSummary.mock.calls).toEqual([['a'], ['b']]); expect(api.run).not.toHaveBeenCalled()
+    const { rows } = compareCases(state.comparison)
+    expect(rows[0].differences).toEqual(expect.arrayContaining(['题目快照', '输出上限', '推理档位', '协议', '评分来源']))
+    expect(rows[0].cells[0].title).toContain('原判 0 分')
+  })
+  it('不使用通用上限推断旧结果；无关引擎版本不会影响普通题', () => {
+    const a = detail('a'), b = detail('b')
+    delete a.results[0].output_limit
+    expect(compareCases([a, b]).rows[0].cells[0].values['输出上限']).toBe('8,192 tokens')
+    for (const run of [a, b]) { run.config.case_ids = ['mock.case']; run.results[0].case_id = 'mock.case' }
+    b.fingerprint_version = 'different'
+    const [row] = compareCases([a, b]).rows
+    expect(row.missing).toContain('输出上限')
+    expect(row.differences).not.toContain('指纹库')
   })
 })
