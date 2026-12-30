@@ -131,6 +131,17 @@ class ArtworkTests(unittest.TestCase):
         self.assertEqual(score_case(self.QIN, {"text": "我画不了"})["status"], "failed")
         self.assertEqual(score_case(self.QIN, {"text": '<svg width="99999" height="10"></svg>'})["status"], "failed")
 
+    def test_svg_art_negative_number_is_not_the_expected_number(self):
+        # 期望 21 时，画中/说明里的 -21（含数学减号 −21）不能误报为含 21。
+        for drawn in ("-21", "−21"):
+            result = score_case(self.QIN, {"text": f'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text>{drawn}</text></svg>\n答案 {drawn}'})
+            self.assertIn("画中文字未出现 21", result["reason"])
+            self.assertIn("说明里未给出 21", result["reason"])
+        # 减法/区间里的 21 是正数，不能被负号规则误伤。
+        result = score_case(self.QIN, {"text": '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text>42-21</text></svg>\n区间 10-21'})
+        self.assertIn("画中文字含 21 ✓", result["reason"])
+        self.assertIn("说明里答案 21 ✓", result["reason"])
+
     def test_html_anim(self):
         case = {"scorer": "html_anim"}
         html = '```html\n<!DOCTYPE html><html><style>@keyframes s{to{transform:rotate(1turn)}}</style><svg><circle r="5"/></svg></html>\n```'

@@ -264,7 +264,16 @@ def sanitize_svg_art(svg: str) -> tuple[str, str, int]:
 
 
 def _has_number(text: str, value) -> bool:
-    return re.search(r"(?<![\d.])" + re.escape(str(value)) + r"(?![\d.])", unicodedata.normalize("NFKC", text or "")) is not None
+    # 前面带负号的是另一个数：期望 21 时「-21」不能算出现 21；但
+    # 「42-21」「10-21」里的减号/区间号前是数字，其后的 21 是正数。
+    # U+2212 数学减号 NFKC 不会转成 ASCII，先统一再匹配。
+    normalized = unicodedata.normalize("NFKC", text or "").replace("−", "-")
+    for match in re.finditer(r"(?<![\d.])" + re.escape(str(value)) + r"(?![\d.])", normalized):
+        start = match.start()
+        if start and normalized[start - 1] == "-" and not (start >= 2 and normalized[start - 2].isdigit()):
+            continue  # 一元负号：这是负数，不是期望的正数
+        return True
+    return False
 
 
 def score_svg_art(case: dict, text: str) -> dict:
